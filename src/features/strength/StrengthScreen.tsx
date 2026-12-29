@@ -8,6 +8,7 @@ import { ATTRIBUTE_META } from '../../shared/constants/attributes';
 import { CircularProgress } from '../../shared/components/CircularProgress';
 import { ConfirmDialog } from '../../shared/components/ConfirmDialog';
 import { ScreenHeader } from '../../shared/components/ScreenHeader';
+import { TemplatesSection } from '../../shared/components/TemplatesSection';
 import type { MuscleGroup, Workout, WorkoutExercise } from '../../shared/types/domain';
 import { formatDateTimeBr, formatDurationMinutes } from '../../shared/utils/date';
 
@@ -28,7 +29,7 @@ function uid(prefix: string): string {
 }
 
 export function StrengthScreen({ onBack }: { onBack: () => void }) {
-  const { progress, configs, workouts, saveWorkout, deleteWorkout } = useApp();
+  const { progress, configs, workouts, saveWorkout, deleteWorkout, saveTemplate } = useApp();
   const meta = ATTRIBUTE_META.strength;
   const prog = progress.strength;
   const cfg = configs.strength;
@@ -167,6 +168,44 @@ export function StrengthScreen({ onBack }: { onBack: () => void }) {
     setShowForm(false);
   };
 
+  const handleSaveAsTemplate = async () => {
+    if (!name.trim()) {
+      setFormError('Informe o nome do treino.');
+      return;
+    }
+    if (selectedGroups.length === 0) {
+      setFormError('Selecione pelo menos um grupo muscular.');
+      return;
+    }
+    const dur = Number(durationMinutes);
+    if (!Number.isFinite(dur) || dur <= 0) {
+      setFormError('Informe uma duração válida em minutos.');
+      return;
+    }
+    const validExercises = exercises.filter((e) => e.name.trim().length > 0);
+    if (validExercises.length === 0) {
+      setFormError('Adicione pelo menos um exercício com nome.');
+      return;
+    }
+
+    await saveTemplate({
+      attributeKey: 'strength',
+      title: name.trim(),
+      subtitle: `${selectedGroups.join(', ')} • ${Math.round(dur)} min`,
+      payload: {
+        name: name.trim(),
+        muscleGroups: selectedGroups,
+        durationMinutes: Math.round(dur),
+        notes: notes.trim(),
+        exercises: validExercises.map((ex) => ({
+          ...ex,
+          name: ex.name.trim(),
+        })),
+      },
+    });
+    setShowForm(false);
+  };
+
   const percent = prog ? getLevelProgressPercent(prog.points, prog.currentLevel) : 0;
 
   return (
@@ -234,6 +273,9 @@ export function StrengthScreen({ onBack }: { onBack: () => void }) {
           )}
         </div>
       )}
+
+      {/* Rotinas Salvas */}
+      <TemplatesSection attributeKey="strength" accentColor={meta.color} />
 
       {/* Histórico */}
       <h2 className="mb-2.5 text-sm font-medium text-zinc-400">Histórico de Treinos</h2>
@@ -552,13 +594,24 @@ export function StrengthScreen({ onBack }: { onBack: () => void }) {
                 />
               </div>
 
-              <button
-                type="button"
-                onClick={handleSave}
-                className="w-full rounded-xl bg-pink-500 py-3.5 text-sm font-bold text-[#0A0A0D] active:bg-pink-400"
-              >
-                {editingId ? 'Salvar Alterações' : 'Finalizar Treino'}
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  className="w-full rounded-xl bg-pink-500 py-3.5 text-sm font-bold text-[#0A0A0D] active:bg-pink-400"
+                >
+                  {editingId ? 'Salvar Alterações' : 'Finalizar Treino'}
+                </button>
+                {!editingId && (
+                  <button
+                    type="button"
+                    onClick={handleSaveAsTemplate}
+                    className="w-full rounded-xl border border-[#2C2C36] bg-[#1B1B22] py-3 text-xs font-semibold text-zinc-200"
+                  >
+                    Salvar modelo (concluir depois)
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

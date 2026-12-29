@@ -6,6 +6,7 @@ import { ATTRIBUTE_META } from '../../shared/constants/attributes';
 import { CircularProgress } from '../../shared/components/CircularProgress';
 import { ConfirmDialog } from '../../shared/components/ConfirmDialog';
 import { ScreenHeader } from '../../shared/components/ScreenHeader';
+import { TemplatesSection } from '../../shared/components/TemplatesSection';
 import type { Meal, MealItem, MealType } from '../../shared/types/domain';
 import { formatDateTimeBr, isSameDay } from '../../shared/utils/date';
 
@@ -26,6 +27,7 @@ export function NutritionScreen({ onBack }: { onBack: () => void }) {
     deleteMeal,
     addWater,
     addWeight,
+    saveTemplate,
   } = useApp();
   const meta = ATTRIBUTE_META.nutrition;
   const prog = progress.nutrition;
@@ -70,6 +72,25 @@ export function NutritionScreen({ onBack }: { onBack: () => void }) {
       notes: mealNotes.trim(),
       recordedAt: Date.now(),
       items: validItems.map((i) => ({ ...i, name: i.name.trim() })),
+    });
+    setShowMealForm(false);
+  };
+
+  const handleSaveMealAsTemplate = async () => {
+    const validItems = items.filter((i) => i.name.trim().length > 0);
+    if (validItems.length === 0) {
+      setFormError('Adicione pelo menos um alimento.');
+      return;
+    }
+    await saveTemplate({
+      attributeKey: 'nutrition',
+      title: `${mealType} (${validItems[0].name.trim()})`,
+      subtitle: validItems.map((i) => i.name.trim()).join(', '),
+      payload: {
+        type: mealType,
+        notes: mealNotes.trim(),
+        items: validItems.map((i) => ({ ...i, name: i.name.trim() })),
+      },
     });
     setShowMealForm(false);
   };
@@ -156,6 +177,8 @@ export function NutritionScreen({ onBack }: { onBack: () => void }) {
           </button>
         </div>
       </div>
+
+      <TemplatesSection attributeKey="nutrition" accentColor={meta.color} />
 
       {/* Histórico de Refeições */}
       <h2 className="mb-2.5 text-sm font-medium text-zinc-400">Refeições Registradas</h2>
@@ -343,13 +366,22 @@ export function NutritionScreen({ onBack }: { onBack: () => void }) {
                 />
               </div>
 
-              <button
-                type="button"
-                onClick={handleSaveMeal}
-                className="w-full rounded-xl bg-orange-400 py-3.5 text-sm font-bold text-[#0A0A0D]"
-              >
-                Salvar Refeição
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={handleSaveMeal}
+                  className="w-full rounded-xl bg-orange-400 py-3.5 text-sm font-bold text-[#0A0A0D]"
+                >
+                  Salvar Refeição
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveMealAsTemplate}
+                  className="w-full rounded-xl border border-[#2C2C36] bg-[#1B1B22] py-3 text-xs font-semibold text-zinc-200"
+                >
+                  Salvar modelo (concluir depois)
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -18,6 +18,7 @@ import {
 import { initializeDatabase } from '../core/db/database';
 import { ActivitiesRepository } from '../core/db/repositories/activities-repository';
 import { ProgressionRepository } from '../core/db/repositories/progression-repository';
+import { TemplatesRepository } from '../core/db/repositories/templates-repository';
 import { exportDatabaseToJson, restoreDatabaseFromBackup, validateBackupJson } from '../core/backup/backup-service';
 
 const strengthConfig = DEFAULT_ATTRIBUTE_CONFIGS.find((c) => c.key === 'strength')!;
@@ -272,6 +273,23 @@ describe('SQLite Persistence & Backup/Restore', () => {
 
     const configs = await progRepo.getAllAttributeConfigs();
     expect(configs).toHaveLength(6);
+
+    const tplRepo = new TemplatesRepository(db);
+    await tplRepo.save({
+      id: 'tpl_1',
+      attributeKey: 'cardio',
+      title: 'Corrida 5km',
+      subtitle: '30 min • Moderada',
+      payload: { modality: 'Corrida', durationMinutes: 30, distanceKm: 5, intensity: 'Moderada', notes: '' },
+      usageCount: 0,
+      lastCompletedAt: null,
+      createdAt: 1_700_000_300_000,
+    });
+    await tplRepo.markCompleted('tpl_1', 1_700_000_400_000);
+    const tpls = await tplRepo.listAll();
+    expect(tpls).toHaveLength(1);
+    expect(tpls[0].usageCount).toBe(1);
+
     await db.close();
   });
 });

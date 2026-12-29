@@ -6,11 +6,12 @@ import { ATTRIBUTE_META } from '../../shared/constants/attributes';
 import { CircularProgress } from '../../shared/components/CircularProgress';
 import { ConfirmDialog } from '../../shared/components/ConfirmDialog';
 import { ScreenHeader } from '../../shared/components/ScreenHeader';
+import { TemplatesSection } from '../../shared/components/TemplatesSection';
 import type { SleepQuality, SleepRecord } from '../../shared/types/domain';
 import { formatDateBr, formatDurationMinutes, formatTimeBr } from '../../shared/utils/date';
 
 export function SleepScreen({ onBack }: { onBack: () => void }) {
-  const { progress, configs, sleepRecords, saveSleep, deleteSleep } = useApp();
+  const { progress, configs, sleepRecords, saveSleep, deleteSleep, saveTemplate } = useApp();
   const meta = ATTRIBUTE_META.sleep;
   const prog = progress.sleep;
   const goalMin = configs.sleep?.dailySleepGoalMinutes ?? 480;
@@ -57,6 +58,25 @@ export function SleepScreen({ onBack }: { onBack: () => void }) {
     setShowForm(false);
   };
 
+  const handleSaveAsTemplate = async () => {
+    const [bh, bm] = bedTime.split(':').map(Number);
+    const [wh, wm] = wakeTime.split(':').map(Number);
+    await saveTemplate({
+      attributeKey: 'sleep',
+      title: `Rotina de Sono (${bedTime} → ${wakeTime})`,
+      subtitle: `Qualidade padrão ${quality}/5`,
+      payload: {
+        bedHour: bh,
+        bedMinute: bm,
+        wakeHour: wh,
+        wakeMinute: wm,
+        quality,
+        notes: notes.trim(),
+      },
+    });
+    setShowForm(false);
+  };
+
   const percent = prog ? getLevelProgressPercent(prog.points, prog.currentLevel) : 0;
 
   return (
@@ -98,6 +118,8 @@ export function SleepScreen({ onBack }: { onBack: () => void }) {
           </CircularProgress>
         </div>
       )}
+
+      <TemplatesSection attributeKey="sleep" accentColor={meta.color} />
 
       <h2 className="mb-2.5 text-sm font-medium text-zinc-400">Histórico de Sono</h2>
       {sleepRecords.length === 0 ? (
@@ -208,13 +230,22 @@ export function SleepScreen({ onBack }: { onBack: () => void }) {
                 />
               </div>
 
-              <button
-                type="button"
-                onClick={handleSave}
-                className="w-full rounded-xl bg-sky-400 py-3.5 text-sm font-bold text-[#0A0A0D]"
-              >
-                Salvar Sono
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  className="w-full rounded-xl bg-sky-400 py-3.5 text-sm font-bold text-[#0A0A0D]"
+                >
+                  Salvar Sono
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveAsTemplate}
+                  className="w-full rounded-xl border border-[#2C2C36] bg-[#1B1B22] py-3 text-xs font-semibold text-zinc-200"
+                >
+                  Salvar modelo (concluir depois)
+                </button>
+              </div>
             </div>
           </div>
         </div>

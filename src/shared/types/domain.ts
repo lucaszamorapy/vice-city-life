@@ -240,3 +240,15 @@ export interface UnifiedActivityItem {
   pointsAwarded: number;
   timestamp: number;
 }
+
+export interface ActivityTemplate<T = Record<string, unknown>> {
+  id: string;
+  attributeKey: AttributeKey;
+  title: string;
+  subtitle: string;
+  payload: T;
+  usageCount: number;
+  lastCompletedAt: number | null;
+  createdAt: number;
+}
+

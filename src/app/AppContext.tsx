@@ -14,6 +14,7 @@ import { getDatabase } from '../core/db/database';
 import type { SqlAdapter } from '../core/db/sqlite-adapter';
 import { ActivitiesRepository } from '../core/db/repositories/activities-repository';
 import { ProgressionRepository } from '../core/db/repositories/progression-repository';
+import { TemplatesRepository } from '../core/db/repositories/templates-repository';
 import { UserRepository } from '../core/db/repositories/user-repository';
 import {
   detectClockTampering,
@@ -33,6 +34,7 @@ import {
 } from '../core/backup/backup-service';
 import { ATTRIBUTE_ORDER } from '../shared/constants/attributes';
 import type {
+  ActivityTemplate,
   ActivityWindow,
   AttributeConfig,
   AttributeKey,
@@ -76,6 +78,7 @@ interface AppContextValue {
   sleepRecords: SleepRecord[];
   leisureActivities: LeisureActivity[];
   unifiedActivities: UnifiedActivityItem[];
+  templates: ActivityTemplate[];
   clockTamperWarning: boolean;
   dismissClockWarning: () => void;
   refreshAll: () => Promise<void>;
@@ -99,6 +102,9 @@ interface AppContextValue {
   deleteSleep: (id: string) => Promise<void>;
   saveLeisure: (activity: Omit<LeisureActivity, 'id' | 'pointsAwarded'> & { id?: string }) => Promise<number>;
   deleteLeisure: (id: string) => Promise<void>;
+  saveTemplate: (input: Omit<ActivityTemplate, 'id' | 'usageCount' | 'lastCompletedAt' | 'createdAt'>) => Promise<ActivityTemplate>;
+  completeTemplate: (templateId: string) => Promise<number>;
+  deleteTemplate: (templateId: string) => Promise<void>;
   exportBackup: () => Promise<string>;
   restoreBackup: (rawJson: string) => Promise<void>;
 }
@@ -129,6 +135,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [sleepRecords, setSleepRecords] = useState<SleepRecord[]>([]);
   const [leisureActivities, setLeisureActivities] = useState<LeisureActivity[]>([]);
   const [unifiedActivities, setUnifiedActivities] = useState<UnifiedActivityItem[]>([]);
+  const [templates, setTemplates] = useState<ActivityTemplate[]>([]);
   const [clockTamperWarning, setClockTamperWarning] = useState(false);
 
   const dbRef = useRef<SqlAdapter | null>(null);
@@ -141,6 +148,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const userRepo = new UserRepository(db);
       const progRepo = new ProgressionRepository(db);
       const actRepo = new ActivitiesRepository(db);
+      const tplRepo = new TemplatesRepository(db);
 
       const now = Date.now();
       const [
@@ -219,6 +227,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         loadedSleeps,
         loadedLeisures,
         loadedUnified,
+        loadedTemplates,
       ] = await Promise.all([
         progRepo.getTransactions(undefined, 150),
         actRepo.listWorkouts(),
@@ -230,6 +239,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         actRepo.listSleepRecords(),
         actRepo.listLeisureActivities(),
         actRepo.listUnifiedActivities(),
+        tplRepo.listAll(),
       ]);
 
       setProfile(loadedProfile);
@@ -246,6 +256,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setSleepRecords(loadedSleeps);
       setLeisureActivities(loadedLeisures);
       setUnifiedActivities(loadedUnified);
+      setTemplates(loadedTemplates);
       setError(null);
 
       void rescheduleWindowNotifications(updatedWindows, loadedSettings.notifications, effectiveNow);
@@ -616,6 +627,139 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [syncAndLoad]
   );
 
+  const saveTemplate = useCallback(
+    async (
+      input: Omit<ActivityTemplate, 'id' | 'usageCount' | 'lastCompletedAt' | 'createdAt'>
+    ): Promise<ActivityTemplate> => {
+      const db = dbRef.current ?? (await getDatabase());
+      const tpl: ActivityTemplate = {
+        ...input,
+        id: makeId('tpl'),
+        usageCount: 0,
+        lastCompletedAt: null,
+        createdAt: Date.now(),
+      };
+      await new TemplatesRepository(db).save(tpl);
+      await syncAndLoad();
+      return tpl;
+    },
+    [syncAndLoad]
+  );
+
+  const deleteTemplate = useCallback(
+    async (templateId: string) => {
+      const db = dbRef.current ?? (await getDatabase());
+      await new TemplatesRepository(db).delete(templateId);
+      await syncAndLoad();
+    },
+    [syncAndLoad]
+  );
+
+  const completeTemplate = useCallback(
+    async (templateId: string): Promise<number> => {
+      const tpl = templates.find((t) => t.id === templateId);
+      if (!tpl) return 0;
+
+      const now = Date.now();
+      const db = dbRef.current ?? (await getDatabase());
+      const tplRepo = new TemplatesRepository(db);
+      let points = 0;
+
+      switch (tpl.attributeKey) {
+        case 'strength': {
+          const p = tpl.payload as unknown as Omit<Workout, 'id' | 'pointsAwarded' | 'performedAt'>;
+          points = await saveWorkout({
+            ...p,
+            performedAt: now,
+            exercises: (p.exercises ?? []).map((ex) => {
+              const exId = makeId('ex');
+              return {
+                ...ex,
+                id: exId,
+                workoutId: '',
+                sets: (ex.sets ?? []).map((s) => ({
+                  ...s,
+                  id: makeId('set'),
+                  exerciseId: exId,
+                })),
+              };
+            }),
+          });
+          break;
+        }
+        case 'cardio': {
+          const p = tpl.payload as unknown as Omit<CardioSession, 'id' | 'pointsAwarded' | 'performedAt'>;
+          points = await saveCardio({ ...p, performedAt: now });
+          break;
+        }
+        case 'focus': {
+          const p = tpl.payload as unknown as Omit<FocusSession, 'id' | 'pointsAwarded' | 'startedAt' | 'endedAt'>;
+          const dur = p.durationMinutes || p.targetMinutes || 30;
+          points = await saveFocus({
+            ...p,
+            durationMinutes: dur,
+            completed: true,
+            startedAt: now - dur * 60000,
+            endedAt: now,
+          });
+          break;
+        }
+        case 'nutrition': {
+          const p = tpl.payload as { kind?: 'water'; amountMl?: number } & Omit<Meal, 'id' | 'pointsAwarded' | 'recordedAt'>;
+          if (p.kind === 'water' && p.amountMl) {
+            points = await addWater(p.amountMl, now);
+          } else {
+            points = await saveMeal({
+              type: p.type ?? 'Almoço',
+              notes: p.notes ?? '',
+              recordedAt: now,
+              items: (p.items ?? []).map((it) => ({
+                ...it,
+                id: makeId('mi'),
+                mealId: '',
+              })),
+            });
+          }
+          break;
+        }
+        case 'sleep': {
+          const p = tpl.payload as {
+            bedHour: number;
+            bedMinute: number;
+            wakeHour: number;
+            wakeMinute: number;
+            quality: SleepRecord['quality'];
+            notes: string;
+          };
+          const d = new Date(now);
+          const wakeDate = new Date(d.getFullYear(), d.getMonth(), d.getDate(), p.wakeHour, p.wakeMinute, 0, 0);
+          const bedDate = new Date(d.getFullYear(), d.getMonth(), d.getDate(), p.bedHour, p.bedMinute, 0, 0);
+          if (bedDate.getTime() >= wakeDate.getTime()) bedDate.setDate(bedDate.getDate() - 1);
+          const durationMinutes = Math.max(1, Math.round((wakeDate.getTime() - bedDate.getTime()) / 60000));
+          points = await saveSleep({
+            bedtimeAt: bedDate.getTime(),
+            wakeAt: wakeDate.getTime(),
+            durationMinutes,
+            quality: p.quality ?? 4,
+            notes: p.notes ?? '',
+            recordedAt: now,
+          });
+          break;
+        }
+        case 'leisure': {
+          const p = tpl.payload as unknown as Omit<LeisureActivity, 'id' | 'pointsAwarded' | 'performedAt'>;
+          points = await saveLeisure({ ...p, performedAt: now });
+          break;
+        }
+      }
+
+      await tplRepo.markCompleted(tpl.id, now);
+      await syncAndLoad();
+      return points;
+    },
+    [addWater, saveCardio, saveFocus, saveLeisure, saveMeal, saveSleep, saveWorkout, syncAndLoad, templates]
+  );
+
   const exportBackup = useCallback(async (): Promise<string> => {
     const db = dbRef.current ?? (await getDatabase());
     const payload = await exportDatabaseToJson(db);
@@ -651,6 +795,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       sleepRecords,
       leisureActivities,
       unifiedActivities,
+      templates,
       clockTamperWarning,
       dismissClockWarning: () => setClockTamperWarning(false),
       refreshAll: syncAndLoad,
@@ -674,6 +819,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deleteSleep,
       saveLeisure,
       deleteLeisure,
+      saveTemplate,
+      completeTemplate,
+      deleteTemplate,
       exportBackup,
       restoreBackup,
     }),
@@ -695,6 +843,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       sleepRecords,
       leisureActivities,
       unifiedActivities,
+      templates,
       clockTamperWarning,
       syncAndLoad,
       updateProfile,
@@ -717,6 +866,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deleteSleep,
       saveLeisure,
       deleteLeisure,
+      saveTemplate,
+      completeTemplate,
+      deleteTemplate,
       exportBackup,
       restoreBackup,
     ]

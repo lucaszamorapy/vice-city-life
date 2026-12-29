@@ -70,4 +70,22 @@ test.describe('Vice City Life — Fluxos Mobile E2E', () => {
     await expect(page.getByText('Corrida')).toBeVisible();
     await expect(page.getByText('Água (500 ml)')).toBeVisible();
   });
+
+  test('salva modelo de treino sem pontuar e contabiliza ao clicar em Concluir', async ({ page }) => {
+    await page.goto('/');
+    await page.getByTestId('attribute-card-strength').click();
+
+    await page.getByRole('button', { name: 'Registrar Treino' }).click();
+    await page.getByPlaceholder('Ex: Treino A — Peito e Tríceps').fill('Treino Modelo A');
+    await page.getByPlaceholder('Nome do exercício (ex: Supino reto)').fill('Remada Curvada');
+    await page.getByRole('button', { name: 'Salvar modelo (concluir depois)' }).click();
+
+    await expect(page.getByText('Rotinas Salvas')).toBeVisible();
+    await expect(page.getByText('Treino Modelo A')).toBeVisible();
+    await expect(page.getByText('Nenhum treino registrado')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Concluir' }).click();
+    await expect(page.getByText('+20 pts').first()).toBeVisible();
+    await expect(page.getByText('1x concluído')).toBeVisible();
+  });
 });

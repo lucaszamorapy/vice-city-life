@@ -6,6 +6,7 @@ import { ATTRIBUTE_META } from '../../shared/constants/attributes';
 import { CircularProgress } from '../../shared/components/CircularProgress';
 import { ConfirmDialog } from '../../shared/components/ConfirmDialog';
 import { ScreenHeader } from '../../shared/components/ScreenHeader';
+import { TemplatesSection } from '../../shared/components/TemplatesSection';
 import type { FocusCategory, FocusSession } from '../../shared/types/domain';
 import { formatDateTimeBr, formatDurationMinutes, isSameDay } from '../../shared/utils/date';
 
@@ -20,7 +21,7 @@ interface ActiveTimerState {
 }
 
 export function FocusScreen({ onBack }: { onBack: () => void }) {
-  const { progress, configs, focusSessions, saveFocus, deleteFocus } = useApp();
+  const { progress, configs, focusSessions, saveFocus, deleteFocus, saveTemplate } = useApp();
   const meta = ATTRIBUTE_META.focus;
   const prog = progress.focus;
   const dailyGoal = configs.focus?.dailyFocusGoalMinutes ?? 60;
@@ -123,6 +124,27 @@ export function FocusScreen({ onBack }: { onBack: () => void }) {
     setShowForm(false);
   };
 
+  const handleSaveAsTemplate = async () => {
+    if (!title.trim()) {
+      setFormError('Informe o título da sessão.');
+      return;
+    }
+    const dur = Math.max(1, Number(mode === 'manual' ? manualDuration : targetMinutes) || 30);
+    await saveTemplate({
+      attributeKey: 'focus',
+      title: title.trim(),
+      subtitle: `${category} • ${dur} min`,
+      payload: {
+        title: title.trim(),
+        category,
+        targetMinutes: dur,
+        durationMinutes: dur,
+        notes: notes.trim(),
+      },
+    });
+    setShowForm(false);
+  };
+
   const percent = prog ? getLevelProgressPercent(prog.points, prog.currentLevel) : 0;
   const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
   const ss = String(elapsedSec % 60).padStart(2, '0');
@@ -202,6 +224,8 @@ export function FocusScreen({ onBack }: { onBack: () => void }) {
           </div>
         </div>
       )}
+
+      <TemplatesSection attributeKey="focus" accentColor={meta.color} />
 
       <h2 className="mb-2.5 text-sm font-medium text-zinc-400">Histórico de Foco</h2>
       {focusSessions.length === 0 ? (
@@ -383,6 +407,13 @@ export function FocusScreen({ onBack }: { onBack: () => void }) {
                   Salvar Sessão
                 </button>
               )}
+              <button
+                type="button"
+                onClick={handleSaveAsTemplate}
+                className="w-full rounded-xl border border-[#2C2C36] bg-[#1B1B22] py-3 text-xs font-semibold text-zinc-200"
+              >
+                Salvar modelo (concluir depois)
+              </button>
             </div>
           </div>
         </div>

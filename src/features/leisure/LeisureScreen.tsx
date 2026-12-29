@@ -6,6 +6,7 @@ import { ATTRIBUTE_META } from '../../shared/constants/attributes';
 import { CircularProgress } from '../../shared/components/CircularProgress';
 import { ConfirmDialog } from '../../shared/components/ConfirmDialog';
 import { ScreenHeader } from '../../shared/components/ScreenHeader';
+import { TemplatesSection } from '../../shared/components/TemplatesSection';
 import type { LeisureActivity, LeisureCategory } from '../../shared/types/domain';
 import { formatDateTimeBr, formatDurationMinutes } from '../../shared/utils/date';
 
@@ -21,7 +22,7 @@ const LEISURE_CATEGORIES: LeisureCategory[] = [
 ];
 
 export function LeisureScreen({ onBack }: { onBack: () => void }) {
-  const { progress, leisureActivities, saveLeisure, deleteLeisure } = useApp();
+  const { progress, leisureActivities, saveLeisure, deleteLeisure, saveTemplate } = useApp();
   const meta = ATTRIBUTE_META.leisure;
   const prog = progress.leisure;
 
@@ -50,6 +51,30 @@ export function LeisureScreen({ onBack }: { onBack: () => void }) {
       durationMinutes: Math.round(dur),
       notes: notes.trim(),
       performedAt: Date.now(),
+    });
+    setShowForm(false);
+  };
+
+  const handleSaveAsTemplate = async () => {
+    if (!title.trim()) {
+      setFormError('Informe o título da atividade.');
+      return;
+    }
+    const dur = Number(durationMinutes);
+    if (!Number.isFinite(dur) || dur <= 0) {
+      setFormError('Informe uma duração válida.');
+      return;
+    }
+    await saveTemplate({
+      attributeKey: 'leisure',
+      title: title.trim(),
+      subtitle: `${category} • ${Math.round(dur)} min`,
+      payload: {
+        category,
+        title: title.trim(),
+        durationMinutes: Math.round(dur),
+        notes: notes.trim(),
+      },
     });
     setShowForm(false);
   };
@@ -94,6 +119,8 @@ export function LeisureScreen({ onBack }: { onBack: () => void }) {
           </CircularProgress>
         </div>
       )}
+
+      <TemplatesSection attributeKey="leisure" accentColor={meta.color} />
 
       <h2 className="mb-2.5 text-sm font-medium text-zinc-400">Histórico de Lazer</h2>
       {leisureActivities.length === 0 ? (
@@ -209,13 +236,22 @@ export function LeisureScreen({ onBack }: { onBack: () => void }) {
                 />
               </div>
 
-              <button
-                type="button"
-                onClick={handleSave}
-                className="w-full rounded-xl bg-fuchsia-400 py-3.5 text-sm font-bold text-[#0A0A0D]"
-              >
-                Salvar Lazer
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  className="w-full rounded-xl bg-fuchsia-400 py-3.5 text-sm font-bold text-[#0A0A0D]"
+                >
+                  Salvar Lazer
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveAsTemplate}
+                  className="w-full rounded-xl border border-[#2C2C36] bg-[#1B1B22] py-3 text-xs font-semibold text-zinc-200"
+                >
+                  Salvar modelo (concluir depois)
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -1,7 +1,7 @@
 import { DEFAULT_ATTRIBUTE_CONFIGS } from '../../shared/constants/attributes';
 import { openNewWindow } from '../engines/window-engine';
 import { createInitialProgress } from '../engines/progression-engine';
-import { MIGRATIONS } from './migrations/001_initial';
+import { MIGRATIONS } from './migrations';
 import { createSqliteAdapter, type SqlAdapter } from './sqlite-adapter';
 import type { UserSettings } from '../../shared/types/domain';
 

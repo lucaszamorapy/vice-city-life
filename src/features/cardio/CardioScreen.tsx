@@ -6,6 +6,7 @@ import { ATTRIBUTE_META } from '../../shared/constants/attributes';
 import { CircularProgress } from '../../shared/components/CircularProgress';
 import { ConfirmDialog } from '../../shared/components/ConfirmDialog';
 import { ScreenHeader } from '../../shared/components/ScreenHeader';
+import { TemplatesSection } from '../../shared/components/TemplatesSection';
 import type { CardioModality, CardioSession, PerceivedIntensity } from '../../shared/types/domain';
 import { formatDateTimeBr, formatDurationMinutes } from '../../shared/utils/date';
 
@@ -13,7 +14,7 @@ const MODALITIES: CardioModality[] = ['Caminhada', 'Corrida', 'Bicicleta', 'Este
 const INTENSITIES: PerceivedIntensity[] = ['Leve', 'Moderada', 'Intensa', 'Máxima'];
 
 export function CardioScreen({ onBack }: { onBack: () => void }) {
-  const { progress, cardioSessions, saveCardio, deleteCardio } = useApp();
+  const { progress, cardioSessions, saveCardio, deleteCardio, saveTemplate } = useApp();
   const meta = ATTRIBUTE_META.cardio;
   const prog = progress.cardio;
 
@@ -79,6 +80,28 @@ export function CardioScreen({ onBack }: { onBack: () => void }) {
     setShowForm(false);
   };
 
+  const handleSaveAsTemplate = async () => {
+    const dur = Number(durationMinutes);
+    if (!Number.isFinite(dur) || dur <= 0) {
+      setFormError('Informe uma duração válida em minutos.');
+      return;
+    }
+    const dist = distanceKm.trim() ? Number(distanceKm) : null;
+    await saveTemplate({
+      attributeKey: 'cardio',
+      title: modality,
+      subtitle: `${Math.round(dur)} min${dist !== null ? ` • ${dist} km` : ''} • ${intensity}`,
+      payload: {
+        modality,
+        durationMinutes: Math.round(dur),
+        distanceKm: dist,
+        intensity,
+        notes: notes.trim(),
+      },
+    });
+    setShowForm(false);
+  };
+
   const percent = prog ? getLevelProgressPercent(prog.points, prog.currentLevel) : 0;
 
   return (
@@ -122,6 +145,8 @@ export function CardioScreen({ onBack }: { onBack: () => void }) {
           </CircularProgress>
         </div>
       )}
+
+      <TemplatesSection attributeKey="cardio" accentColor={meta.color} />
 
       <h2 className="mb-2.5 text-sm font-medium text-zinc-400">Histórico Cardiovascular</h2>
       {cardioSessions.length === 0 ? (
@@ -280,13 +305,24 @@ export function CardioScreen({ onBack }: { onBack: () => void }) {
                 />
               </div>
 
-              <button
-                type="button"
-                onClick={handleSave}
-                className="w-full rounded-xl bg-teal-400 py-3.5 text-sm font-bold text-[#0A0A0D]"
-              >
-                {editingId ? 'Salvar Alterações' : 'Finalizar Sessão'}
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  className="w-full rounded-xl bg-teal-400 py-3.5 text-sm font-bold text-[#0A0A0D]"
+                >
+                  {editingId ? 'Salvar Alterações' : 'Finalizar Sessão'}
+                </button>
+                {!editingId && (
+                  <button
+                    type="button"
+                    onClick={handleSaveAsTemplate}
+                    className="w-full rounded-xl border border-[#2C2C36] bg-[#1B1B22] py-3 text-xs font-semibold text-zinc-200"
+                  >
+                    Salvar modelo (concluir depois)
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

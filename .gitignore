@@ -1,0 +1,43 @@
+# Dependências
+node_modules/
+
+# Builds e saída
+dist/
+dist-ssr/
+*.local
+
+# Testes e relatórios
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+# Android / Gradle
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+*.apk
+*.aab
+
+# iOS / Xcode / CocoaPods
+ios/App/Pods/
+ios/App/build/
+ios/DerivedData/
+*.xcarchive
+
+# Sistema e IDEs
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Ambiente
+.env
+.env.*
+!.env.example

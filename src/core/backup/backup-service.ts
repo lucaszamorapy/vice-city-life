@@ -26,6 +26,7 @@ const BackupSchema = z.object({
     leisure_activities: z.array(z.record(z.unknown())),
     progression_transactions: z.array(z.record(z.unknown())),
     user_settings: z.array(z.record(z.unknown())),
+    activity_templates: z.array(z.record(z.unknown())).optional(),
   }),
 });
 
@@ -49,6 +50,7 @@ const TABLES_IN_INSERT_ORDER = [
   'leisure_activities',
   'progression_transactions',
   'user_settings',
+  'activity_templates',
 ] as const;
 
 export async function exportDatabaseToJson(db: SqlAdapter, now = Date.now()): Promise<BackupPayload> {
@@ -90,7 +92,7 @@ export async function restoreDatabaseFromBackup(
     }
 
     for (const table of TABLES_IN_INSERT_ORDER) {
-      const rows = payload.data[table];
+      const rows = payload.data[table] ?? [];
       for (const row of rows) {
         const cols = Object.keys(row);
         if (cols.length === 0) continue;
