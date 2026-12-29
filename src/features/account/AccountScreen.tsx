@@ -10,7 +10,7 @@ import {
   User,
 } from 'lucide-react';
 import { useApp } from '../../app/AppContext';
-import { requestNotificationPermission } from '../../core/notifications/notification-service';
+import { requestNotificationPermission, sendTestNotification } from '../../core/notifications/notification-service';
 import { ATTRIBUTE_META, ATTRIBUTE_ORDER, WINDOW_STATE_LABELS } from '../../shared/constants/attributes';
 import { ConfirmDialog } from '../../shared/components/ConfirmDialog';
 import type { AttributeKey } from '../../shared/types/domain';
@@ -40,6 +40,7 @@ export function AccountScreen() {
   const [pendingRestoreJson, setPendingRestoreJson] = useState<string | null>(null);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
+  const [notifFeedback, setNotifFeedback] = useState<{ ok: boolean; message: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleSaveProfile = async () => {
@@ -298,25 +299,51 @@ export function AccountScreen() {
           </div>
 
           {settings.notifications.enabled && (
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              {ATTRIBUTE_ORDER.map((key) => {
-                const enabled = settings.notifications.categories[key];
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => handleToggleCategoryNotif(key)}
-                    className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs ${
-                      enabled
-                        ? 'border-teal-500/30 bg-teal-500/10 text-zinc-100'
-                        : 'border-[#262630] bg-[#1B1B22] text-zinc-500'
-                    }`}
-                  >
-                    <span>{ATTRIBUTE_META[key].shortLabel}</span>
-                    <span>{enabled ? 'Sim' : 'Não'}</span>
-                  </button>
-                );
-              })}
+            <div className="space-y-3 pt-1">
+              <div className="grid grid-cols-2 gap-2">
+                {ATTRIBUTE_ORDER.map((key) => {
+                  const enabled = settings.notifications.categories[key];
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => handleToggleCategoryNotif(key)}
+                      className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs ${
+                        enabled
+                          ? 'border-teal-500/30 bg-teal-500/10 text-zinc-100'
+                          : 'border-[#262630] bg-[#1B1B22] text-zinc-500'
+                      }`}
+                    >
+                      <span>{ATTRIBUTE_META[key].shortLabel}</span>
+                      <span>{enabled ? 'Sim' : 'Não'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await sendTestNotification();
+                  setNotifFeedback(res);
+                  setTimeout(() => setNotifFeedback(null), 4000);
+                }}
+                className="w-full rounded-xl border border-[#2C2C36] bg-[#1B1B22] py-2.5 text-xs font-semibold text-zinc-200 active:bg-[#24242E]"
+              >
+                Enviar notificação de teste
+              </button>
+
+              {notifFeedback && (
+                <p
+                  className={`rounded-xl px-3 py-2 text-xs ${
+                    notifFeedback.ok
+                      ? 'bg-emerald-500/15 text-emerald-300'
+                      : 'bg-amber-500/15 text-amber-300'
+                  }`}
+                >
+                  {notifFeedback.message}
+                </p>
+              )}
             </div>
           )}
         </section>

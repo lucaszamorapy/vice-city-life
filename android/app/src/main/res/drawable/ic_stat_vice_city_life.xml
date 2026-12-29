@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <!-- Versão monocromática oficial (fundo transparente) baseada em resources/icon.svg -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M212,262 L770,262 A48,48 0 0,1 818,310 L818,334 A48,48 0 0,1 770,382 L212,382 A48,48 0 0,1 164,334 L164,310 A48,48 0 0,1 212,262 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M212,452 L630,452 A48,48 0 0,1 678,500 L678,524 A48,48 0 0,1 630,572 L212,572 A48,48 0 0,1 164,524 L164,500 A48,48 0 0,1 212,452 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M212,642 L700,642 A48,48 0 0,1 748,690 L748,714 A48,48 0 0,1 700,762 L212,762 A48,48 0 0,1 164,714 L164,690 A48,48 0 0,1 212,642 Z" />
+</vector>
