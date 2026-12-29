@@ -147,4 +147,27 @@ test.describe('Vice City Life — Fluxos Mobile E2E', () => {
     await expect(page.getByRole('heading', { name: 'Ajuda — Conta' })).toBeVisible();
     await page.getByRole('button', { name: 'Entendi' }).click();
   });
+
+  test('atualiza duração da janela (mínimo 1h) na Conta e reflete imediatamente na Home', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Conta' }).click();
+
+    await page.getByText('Janela: 24h • Recuperação: 0h').first().click();
+    await page.getByLabel('Duração da janela de Foco em horas').fill('12');
+    await page.getByRole('button', { name: 'Salvar horários' }).click();
+    await expect(page.getByText('Janela: 12h • Recuperação: 0h')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Início' }).click();
+    await expect(page.getByTestId('attribute-card-focus')).toContainText('11h');
+
+    // Testa mínimo de 1 hora
+    await page.getByRole('button', { name: 'Conta' }).click();
+    await page.getByText('Janela: 12h • Recuperação: 0h').click();
+    await page.getByLabel('Duração da janela de Foco em horas').fill('1');
+    await page.getByRole('button', { name: 'Salvar horários' }).click();
+    await expect(page.getByText('Janela: 1h • Recuperação: 0h')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Início' }).click();
+    await expect(page.getByTestId('attribute-card-focus')).toContainText('59m restantes');
+  });
 });

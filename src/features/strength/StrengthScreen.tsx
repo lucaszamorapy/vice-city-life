@@ -621,7 +621,7 @@ export function StrengthScreen({ onBack }: { onBack: () => void }) {
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title="Excluir treino?"
-        description={`Deseja excluir "${deleteTarget?.name ?? ''}" do histórico? Os pontos já contabilizados não são removidos automaticamente.`}
+        description={`Deseja excluir "${deleteTarget?.name ?? ''}" do histórico? Os pontos obtidos neste treino serão removidos e, se não houver outro treino no ciclo atual, a janela voltará para Ativa.`}
         confirmLabel="Excluir"
         onCancel={() => setDeleteTarget(null)}
         onConfirm={async () => {

@@ -17,6 +17,8 @@ import { ProgressionRepository } from '../core/db/repositories/progression-repos
 import { TemplatesRepository } from '../core/db/repositories/templates-repository';
 import { UserRepository } from '../core/db/repositories/user-repository';
 import {
+  GRACE_PERIOD_MS,
+  HOUR_MS,
   detectClockTampering,
 } from '../core/engines/clock';
 import {
@@ -300,9 +302,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     async (key: AttributeKey, now: number, allowBonus = true): Promise<number> => {
       const db = dbRef.current ?? (await getDatabase());
       const progRepo = new ProgressionRepository(db);
-      const w = windows[key];
-      const p = progress[key];
-      const c = configs[key];
+      const [latestWindows, allProgress, allConfigs] = await Promise.all([
+        progRepo.getLatestWindows(),
+        progRepo.getAllProgress(),
+        progRepo.getAllAttributeConfigs(),
+      ]);
+
+      const w = latestWindows[key];
+      const p = allProgress.find((item) => item.attributeKey === key);
+      const c = allConfigs.find((item) => item.key === key);
       if (!w || !p || !c) return 0;
 
       const result = registerValidActivity({
@@ -321,7 +329,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       return result.pointsAwarded;
     },
-    [configs, progress, windows]
+    []
   );
 
   const revertActivityProgression = useCallback(
@@ -333,8 +341,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ) => {
       const db = dbRef.current ?? (await getDatabase());
       const progRepo = new ProgressionRepository(db);
-      const w = windows[key];
-      const p = progress[key];
+      const [latestWindows, allProgress] = await Promise.all([
+        progRepo.getLatestWindows(),
+        progRepo.getAllProgress(),
+      ]);
+
+      const w = latestWindows[key];
+      const p = allProgress.find((item) => item.attributeKey === key);
       if (!w || !p) return;
 
       const res = revertWindowOnActivityDelete({
@@ -352,7 +365,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         await progRepo.insertTransactions([res.transaction]);
       }
     },
-    [progress, windows]
+    []
   );
 
   const updateProfile = useCallback(
@@ -367,9 +380,62 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const updateAttributeConfig = useCallback(
     async (config: AttributeConfig) => {
+      const normalizedConfig: AttributeConfig = {
+        ...config,
+        windowDurationHours: Math.max(1, Math.min(168, Math.round(config.windowDurationHours))),
+        recoveryDurationHours: Math.max(0, Math.min(72, Math.round(config.recoveryDurationHours))),
+      };
+
       const db = dbRef.current ?? (await getDatabase());
       const progRepo = new ProgressionRepository(db);
-      await progRepo.updateAttributeConfig(config);
+      const now = Date.now();
+
+      await db.transaction(async () => {
+        await progRepo.updateAttributeConfig(normalizedConfig);
+
+        const latestWindows = await progRepo.getLatestWindows();
+        const currentWin = latestWindows[normalizedConfig.key];
+        if (!currentWin || currentWin.state === 'PAUSED') return;
+
+        const nextDurationMs = normalizedConfig.windowDurationHours * HOUR_MS;
+        const nextRecoveryMs = normalizedConfig.recoveryDurationHours * HOUR_MS;
+
+        let updatedWin: ActivityWindow = {
+          ...currentWin,
+          updatedAt: now,
+        };
+
+        if (currentWin.state === 'ACTIVE' || currentWin.state === 'COMPLETED') {
+          const nextExpiresAt = currentWin.openedAt + nextDurationMs;
+          updatedWin = {
+            ...updatedWin,
+            expiresAt: nextExpiresAt,
+            graceEndsAt: nextExpiresAt + GRACE_PERIOD_MS,
+          };
+        } else if (currentWin.state === 'RECOVERY') {
+          const baseTime = currentWin.completedAt ?? currentWin.openedAt;
+          const nextExpiresAt = currentWin.openedAt + nextDurationMs;
+          if (nextRecoveryMs > 0) {
+            updatedWin = {
+              ...updatedWin,
+              expiresAt: nextExpiresAt,
+              graceEndsAt: nextExpiresAt + GRACE_PERIOD_MS,
+              recoveryEndsAt: baseTime + nextRecoveryMs,
+            };
+          } else {
+            updatedWin = {
+              ...updatedWin,
+              state: 'COMPLETED',
+              expiresAt: nextExpiresAt,
+              graceEndsAt: nextExpiresAt + GRACE_PERIOD_MS,
+              recoveryEndsAt: null,
+            };
+          }
+        }
+
+        await progRepo.saveWindow(updatedWin);
+      });
+
       await syncAndLoad();
     },
     [syncAndLoad]
@@ -439,19 +505,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const deleteWorkout = useCallback(
     async (id: string) => {
       const db = dbRef.current ?? (await getDatabase());
-      const target = workouts.find((w) => w.id === id);
-      const winStart = windows.strength?.openedAt ?? 0;
-      const hasOthers = workouts.some((w) => w.id !== id && w.performedAt >= winStart);
+      const actRepo = new ActivitiesRepository(db);
+      const progRepo = new ProgressionRepository(db);
 
       await db.transaction(async () => {
-        await new ActivitiesRepository(db).deleteWorkout(id);
+        const [allWorkouts, latestWindows] = await Promise.all([
+          actRepo.listWorkouts(),
+          progRepo.getLatestWindows(),
+        ]);
+        const target = allWorkouts.find((w) => w.id === id);
+        const winStart = latestWindows.strength?.openedAt ?? 0;
+        const hasOthers = allWorkouts.some((w) => w.id !== id && w.performedAt >= winStart);
+
+        await actRepo.deleteWorkout(id);
         if (target) {
           await revertActivityProgression('strength', target.pointsAwarded, target.performedAt, hasOthers);
         }
       });
       await syncAndLoad();
     },
-    [revertActivityProgression, syncAndLoad, windows.strength?.openedAt, workouts]
+    [revertActivityProgression, syncAndLoad]
   );
 
   const saveCardio = useCallback(
@@ -480,19 +553,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const deleteCardio = useCallback(
     async (id: string) => {
       const db = dbRef.current ?? (await getDatabase());
-      const target = cardioSessions.find((c) => c.id === id);
-      const winStart = windows.cardio?.openedAt ?? 0;
-      const hasOthers = cardioSessions.some((c) => c.id !== id && c.performedAt >= winStart);
+      const actRepo = new ActivitiesRepository(db);
+      const progRepo = new ProgressionRepository(db);
 
       await db.transaction(async () => {
-        await new ActivitiesRepository(db).deleteCardioSession(id);
+        const [allCardios, latestWindows] = await Promise.all([
+          actRepo.listCardioSessions(),
+          progRepo.getLatestWindows(),
+        ]);
+        const target = allCardios.find((c) => c.id === id);
+        const winStart = latestWindows.cardio?.openedAt ?? 0;
+        const hasOthers = allCardios.some((c) => c.id !== id && c.performedAt >= winStart);
+
+        await actRepo.deleteCardioSession(id);
         if (target) {
           await revertActivityProgression('cardio', target.pointsAwarded, target.performedAt, hasOthers);
         }
       });
       await syncAndLoad();
     },
-    [cardioSessions, revertActivityProgression, syncAndLoad, windows.cardio?.openedAt]
+    [revertActivityProgression, syncAndLoad]
   );
 
   const saveFocus = useCallback(
@@ -521,21 +601,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const deleteFocus = useCallback(
     async (id: string) => {
       const db = dbRef.current ?? (await getDatabase());
-      const target = focusSessions.find((f) => f.id === id);
-      const winStart = windows.focus?.openedAt ?? 0;
-      const hasOthers = focusSessions.some(
-        (f) => f.id !== id && f.completed && f.endedAt >= winStart
-      );
+      const actRepo = new ActivitiesRepository(db);
+      const progRepo = new ProgressionRepository(db);
 
       await db.transaction(async () => {
-        await new ActivitiesRepository(db).deleteFocusSession(id);
+        const [allFocuses, latestWindows] = await Promise.all([
+          actRepo.listFocusSessions(),
+          progRepo.getLatestWindows(),
+        ]);
+        const target = allFocuses.find((f) => f.id === id);
+        const winStart = latestWindows.focus?.openedAt ?? 0;
+        const hasOthers = allFocuses.some(
+          (f) => f.id !== id && f.completed && f.endedAt >= winStart
+        );
+
+        await actRepo.deleteFocusSession(id);
         if (target) {
           await revertActivityProgression('focus', target.pointsAwarded, target.endedAt, hasOthers);
         }
       });
       await syncAndLoad();
     },
-    [focusSessions, revertActivityProgression, syncAndLoad, windows.focus?.openedAt]
+    [revertActivityProgression, syncAndLoad]
   );
 
   const saveMeal = useCallback(
@@ -569,13 +656,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const deleteMeal = useCallback(
     async (id: string) => {
       const db = dbRef.current ?? (await getDatabase());
-      const target = meals.find((m) => m.id === id);
-      const winStart = windows.nutrition?.openedAt ?? 0;
-      const hasOtherMeals = meals.some((m) => m.id !== id && m.recordedAt >= winStart);
-      const hasOtherWater = waterRecords.some((w) => w.recordedAt >= winStart);
+      const actRepo = new ActivitiesRepository(db);
+      const progRepo = new ProgressionRepository(db);
 
       await db.transaction(async () => {
-        await new ActivitiesRepository(db).deleteMeal(id);
+        const [allMeals, allWaters, latestWindows] = await Promise.all([
+          actRepo.listMeals(),
+          actRepo.listWaterRecords(),
+          progRepo.getLatestWindows(),
+        ]);
+        const target = allMeals.find((m) => m.id === id);
+        const winStart = latestWindows.nutrition?.openedAt ?? 0;
+        const hasOtherMeals = allMeals.some((m) => m.id !== id && m.recordedAt >= winStart);
+        const hasOtherWater = allWaters.some((w) => w.recordedAt >= winStart);
+
+        await actRepo.deleteMeal(id);
         if (target) {
           await revertActivityProgression(
             'nutrition',
@@ -587,34 +682,66 @@ export function AppProvider({ children }: { children: ReactNode }) {
       });
       await syncAndLoad();
     },
-    [meals, revertActivityProgression, syncAndLoad, waterRecords, windows.nutrition?.openedAt]
+    [revertActivityProgression, syncAndLoad]
   );
 
   const addWater = useCallback(
     async (amountMl: number, recordedAt = Date.now()): Promise<number> => {
       const db = dbRef.current ?? (await getDatabase());
       const actRepo = new ActivitiesRepository(db);
+      const progRepo = new ProgressionRepository(db);
       let pointsAwarded = 0;
+
       await db.transaction(async () => {
-        await actRepo.saveWaterRecord({ id: makeId('wat'), amountMl, recordedAt });
-        // Água também conta como atividade válida se a janela ainda estiver aberta
-        if (windows.nutrition?.state === 'ACTIVE' || windows.nutrition?.state === 'CLOSED') {
+        const latestWindows = await progRepo.getLatestWindows();
+        const state = latestWindows.nutrition?.state;
+        // Água também conta como atividade válida se a janela ainda estiver aberta ou encerrada
+        if (state === 'ACTIVE' || state === 'CLOSED') {
           pointsAwarded = await applyActivityProgression('nutrition', recordedAt, false);
         }
+        await actRepo.saveWaterRecord({
+          id: makeId('wat'),
+          amountMl,
+          pointsAwarded,
+          recordedAt,
+        });
       });
       await syncAndLoad();
       return pointsAwarded;
     },
-    [applyActivityProgression, syncAndLoad, windows.nutrition?.state]
+    [applyActivityProgression, syncAndLoad]
   );
 
   const deleteWater = useCallback(
     async (id: string) => {
       const db = dbRef.current ?? (await getDatabase());
-      await new ActivitiesRepository(db).deleteWaterRecord(id);
+      const actRepo = new ActivitiesRepository(db);
+      const progRepo = new ProgressionRepository(db);
+
+      await db.transaction(async () => {
+        const [allWaters, allMeals, latestWindows] = await Promise.all([
+          actRepo.listWaterRecords(),
+          actRepo.listMeals(),
+          progRepo.getLatestWindows(),
+        ]);
+        const target = allWaters.find((w) => w.id === id);
+        const winStart = latestWindows.nutrition?.openedAt ?? 0;
+        const hasOtherWaters = allWaters.some((w) => w.id !== id && w.recordedAt >= winStart);
+        const hasOtherMeals = allMeals.some((m) => m.recordedAt >= winStart);
+
+        await actRepo.deleteWaterRecord(id);
+        if (target) {
+          await revertActivityProgression(
+            'nutrition',
+            target.pointsAwarded ?? 0,
+            target.recordedAt,
+            hasOtherMeals || hasOtherWaters
+          );
+        }
+      });
       await syncAndLoad();
     },
-    [syncAndLoad]
+    [revertActivityProgression, syncAndLoad]
   );
 
   const addWeight = useCallback(
@@ -665,19 +792,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const deleteSleep = useCallback(
     async (id: string) => {
       const db = dbRef.current ?? (await getDatabase());
-      const target = sleepRecords.find((s) => s.id === id);
-      const winStart = windows.sleep?.openedAt ?? 0;
-      const hasOthers = sleepRecords.some((s) => s.id !== id && s.recordedAt >= winStart);
+      const actRepo = new ActivitiesRepository(db);
+      const progRepo = new ProgressionRepository(db);
 
       await db.transaction(async () => {
-        await new ActivitiesRepository(db).deleteSleepRecord(id);
+        const [allSleeps, latestWindows] = await Promise.all([
+          actRepo.listSleepRecords(),
+          progRepo.getLatestWindows(),
+        ]);
+        const target = allSleeps.find((s) => s.id === id);
+        const winStart = latestWindows.sleep?.openedAt ?? 0;
+        const hasOthers = allSleeps.some((s) => s.id !== id && s.recordedAt >= winStart);
+
+        await actRepo.deleteSleepRecord(id);
         if (target) {
           await revertActivityProgression('sleep', target.pointsAwarded, target.recordedAt, hasOthers);
         }
       });
       await syncAndLoad();
     },
-    [revertActivityProgression, sleepRecords, syncAndLoad, windows.sleep?.openedAt]
+    [revertActivityProgression, syncAndLoad]
   );
 
   const saveLeisure = useCallback(
@@ -706,19 +840,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const deleteLeisure = useCallback(
     async (id: string) => {
       const db = dbRef.current ?? (await getDatabase());
-      const target = leisureActivities.find((l) => l.id === id);
-      const winStart = windows.leisure?.openedAt ?? 0;
-      const hasOthers = leisureActivities.some((l) => l.id !== id && l.performedAt >= winStart);
+      const actRepo = new ActivitiesRepository(db);
+      const progRepo = new ProgressionRepository(db);
 
       await db.transaction(async () => {
-        await new ActivitiesRepository(db).deleteLeisureActivity(id);
+        const [allLeisures, latestWindows] = await Promise.all([
+          actRepo.listLeisureActivities(),
+          progRepo.getLatestWindows(),
+        ]);
+        const target = allLeisures.find((l) => l.id === id);
+        const winStart = latestWindows.leisure?.openedAt ?? 0;
+        const hasOthers = allLeisures.some((l) => l.id !== id && l.performedAt >= winStart);
+
+        await actRepo.deleteLeisureActivity(id);
         if (target) {
           await revertActivityProgression('leisure', target.pointsAwarded, target.performedAt, hasOthers);
         }
       });
       await syncAndLoad();
     },
-    [leisureActivities, revertActivityProgression, syncAndLoad, windows.leisure?.openedAt]
+    [revertActivityProgression, syncAndLoad]
   );
 
   const saveTemplate = useCallback(

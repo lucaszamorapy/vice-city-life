@@ -175,6 +175,7 @@ export interface Meal {
 export interface WaterRecord {
   id: string;
   amountMl: number;
+  pointsAwarded?: number;
   recordedAt: number;
 }
 

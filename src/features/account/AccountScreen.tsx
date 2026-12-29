@@ -38,6 +38,10 @@ export function AccountScreen() {
   const [profileSaved, setProfileSaved] = useState(false);
 
   const [editingAttr, setEditingAttr] = useState<AttributeKey | null>(null);
+  const [draftWindowHours, setDraftWindowHours] = useState<string>('');
+  const [draftRecoveryHours, setDraftRecoveryHours] = useState<string>('');
+  const [savedAttrFeedback, setSavedAttrFeedback] = useState<AttributeKey | null>(null);
+  const [attrError, setAttrError] = useState<string | null>(null);
   const [pendingRestoreJson, setPendingRestoreJson] = useState<string | null>(null);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
@@ -184,7 +188,16 @@ export function AccountScreen() {
                 <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
-                    onClick={() => setEditingAttr(isOpen ? null : key)}
+                    onClick={() => {
+                      if (isOpen) {
+                        setEditingAttr(null);
+                      } else {
+                        setEditingAttr(key);
+                        setDraftWindowHours(String(cfg.windowDurationHours));
+                        setDraftRecoveryHours(String(cfg.recoveryDurationHours));
+                        setAttrError(null);
+                      }
+                    }}
                     className="flex-1 text-left"
                   >
                     <p className="text-sm font-semibold" style={{ color: meta.color }}>
@@ -211,20 +224,21 @@ export function AccountScreen() {
 
                 {isOpen && (
                   <div className="mt-3 space-y-3 border-t border-[#2A2A35] pt-3 text-xs">
+                    {attrError && (
+                      <p className="rounded-lg bg-rose-500/15 px-2.5 py-1.5 text-[11px] text-rose-300">
+                        {attrError}
+                      </p>
+                    )}
                     <div className="grid grid-cols-2 gap-2.5">
                       <div>
-                        <label className="text-zinc-400">Janela (horas)</label>
+                        <label className="text-zinc-400">Janela (mín. 1h)</label>
                         <input
                           type="number"
-                          min={6}
+                          min={1}
                           max={168}
-                          value={cfg.windowDurationHours}
-                          onChange={(e) =>
-                            updateAttributeConfig({
-                              ...cfg,
-                              windowDurationHours: Math.max(6, Number(e.target.value) || 24),
-                            })
-                          }
+                          value={draftWindowHours}
+                          onChange={(e) => setDraftWindowHours(e.target.value)}
+                          aria-label={`Duração da janela de ${meta.label} em horas`}
                           className="mt-1 w-full rounded-lg border border-[#2E2E3A] bg-[#131318] px-2.5 py-1.5 text-white"
                         />
                       </div>
@@ -234,17 +248,41 @@ export function AccountScreen() {
                           type="number"
                           min={0}
                           max={72}
-                          value={cfg.recoveryDurationHours}
-                          onChange={(e) =>
-                            updateAttributeConfig({
-                              ...cfg,
-                              recoveryDurationHours: Math.max(0, Number(e.target.value) || 0),
-                            })
-                          }
+                          value={draftRecoveryHours}
+                          onChange={(e) => setDraftRecoveryHours(e.target.value)}
+                          aria-label={`Duração da recuperação de ${meta.label} em horas`}
                           className="mt-1 w-full rounded-lg border border-[#2E2E3A] bg-[#131318] px-2.5 py-1.5 text-white"
                         />
                       </div>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const winH = Number(draftWindowHours);
+                        const recH = Number(draftRecoveryHours);
+                        if (!Number.isFinite(winH) || winH < 1 || winH > 168) {
+                          setAttrError('A janela deve ter entre 1 e 168 horas.');
+                          return;
+                        }
+                        if (!Number.isFinite(recH) || recH < 0 || recH > 72) {
+                          setAttrError('A recuperação deve ter entre 0 e 72 horas.');
+                          return;
+                        }
+                        setAttrError(null);
+                        await updateAttributeConfig({
+                          ...cfg,
+                          windowDurationHours: Math.round(winH),
+                          recoveryDurationHours: Math.round(recH),
+                        });
+                        setSavedAttrFeedback(key);
+                        setTimeout(() => setSavedAttrFeedback(null), 2000);
+                      }}
+                      className="w-full rounded-lg py-2 text-xs font-bold text-[#0A0A0D]"
+                      style={{ backgroundColor: meta.color }}
+                    >
+                      {savedAttrFeedback === key ? 'Salvo!' : 'Salvar horários'}
+                    </button>
 
                     <div>
                       <label className="text-zinc-400">Dias de descanso programado (sem penalidade)</label>

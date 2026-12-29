@@ -338,19 +338,21 @@ export class ActivitiesRepository {
     const rows = await this.db.query<{
       id: string;
       amount_ml: number;
+      points_awarded?: number | null;
       recorded_at: number;
     }>(`SELECT * FROM water_records ORDER BY recorded_at DESC`);
     return rows.map((r) => ({
       id: r.id,
       amountMl: Number(r.amount_ml),
+      pointsAwarded: r.points_awarded !== undefined && r.points_awarded !== null ? Number(r.points_awarded) : 0,
       recordedAt: Number(r.recorded_at),
     }));
   }
 
   async saveWaterRecord(record: WaterRecord): Promise<void> {
     await this.db.run(
-      `INSERT INTO water_records (id, amount_ml, recorded_at) VALUES (?, ?, ?)`,
-      [record.id, record.amountMl, record.recordedAt]
+      `INSERT INTO water_records (id, amount_ml, points_awarded, recorded_at) VALUES (?, ?, ?, ?)`,
+      [record.id, record.amountMl, record.pointsAwarded ?? 0, record.recordedAt]
     );
   }
 
@@ -542,7 +544,7 @@ export class ActivitiesRepository {
         title: `Água (${w.amountMl} ml)`,
         subtitle: 'Hidratação',
         durationMinutes: null,
-        pointsAwarded: 0,
+        pointsAwarded: w.pointsAwarded ?? 0,
         timestamp: w.recordedAt,
       })),
       ...sleeps.map((s) => ({
