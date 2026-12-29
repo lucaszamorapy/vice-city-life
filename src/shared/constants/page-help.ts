@@ -271,7 +271,7 @@ export const PAGE_HELP: Record<PageHelpKey, PageHelpContent> = {
       {
         title: 'Notificações Locais',
         description:
-          'Ative ou desative alertas globalmente ou por categoria. Use "Enviar notificação de teste" para verificar o ícone monocromático na barra de status e o ícone colorido no painel.',
+          'Ative ou desative alertas globalmente ou por categoria.'
       },
       {
         title: 'Backup e Restauração (JSON)',
