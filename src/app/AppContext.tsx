@@ -1,0 +1,732 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
+import { getDatabase } from '../core/db/database';
+import type { SqlAdapter } from '../core/db/sqlite-adapter';
+import { ActivitiesRepository } from '../core/db/repositories/activities-repository';
+import { ProgressionRepository } from '../core/db/repositories/progression-repository';
+import { UserRepository } from '../core/db/repositories/user-repository';
+import {
+  detectClockTampering,
+} from '../core/engines/clock';
+import {
+  evaluateWindowState,
+  pauseAttributeWindow,
+  registerValidActivity,
+  resumeAttributeWindow,
+} from '../core/engines/window-engine';
+import { rescheduleWindowNotifications } from '../core/notifications/notification-service';
+import {
+  exportDatabaseToJson,
+  restoreDatabaseFromBackup,
+  saveAndShareBackupFile,
+  validateBackupJson,
+} from '../core/backup/backup-service';
+import { ATTRIBUTE_ORDER } from '../shared/constants/attributes';
+import type {
+  ActivityWindow,
+  AttributeConfig,
+  AttributeKey,
+  AttributeProgress,
+  CardioSession,
+  FocusSession,
+  LeisureActivity,
+  Meal,
+  ProgressionTransaction,
+  SleepRecord,
+  UnifiedActivityItem,
+  UserProfile,
+  UserSettings,
+  WaterRecord,
+  WeightRecord,
+  Workout,
+} from '../shared/types/domain';
+
+function makeId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID()}`;
+  }
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+interface AppContextValue {
+  loading: boolean;
+  error: string | null;
+  profile: UserProfile | null;
+  settings: UserSettings | null;
+  configs: Record<AttributeKey, AttributeConfig>;
+  progress: Record<AttributeKey, AttributeProgress>;
+  windows: Record<AttributeKey, ActivityWindow>;
+  transactions: ProgressionTransaction[];
+  workouts: Workout[];
+  cardioSessions: CardioSession[];
+  focusSessions: FocusSession[];
+  meals: Meal[];
+  waterRecords: WaterRecord[];
+  weightRecords: WeightRecord[];
+  sleepRecords: SleepRecord[];
+  leisureActivities: LeisureActivity[];
+  unifiedActivities: UnifiedActivityItem[];
+  clockTamperWarning: boolean;
+  dismissClockWarning: () => void;
+  refreshAll: () => Promise<void>;
+  updateProfile: (data: { name: string; avatarColor: string; avatarImage?: string | null }) => Promise<void>;
+  updateAttributeConfig: (config: AttributeConfig) => Promise<void>;
+  updateSettings: (settings: UserSettings) => Promise<void>;
+  togglePauseAttribute: (key: AttributeKey, reason?: string) => Promise<void>;
+  saveWorkout: (workout: Omit<Workout, 'id' | 'pointsAwarded'> & { id?: string }) => Promise<number>;
+  deleteWorkout: (id: string) => Promise<void>;
+  saveCardio: (session: Omit<CardioSession, 'id' | 'pointsAwarded'> & { id?: string }) => Promise<number>;
+  deleteCardio: (id: string) => Promise<void>;
+  saveFocus: (session: Omit<FocusSession, 'id' | 'pointsAwarded'> & { id?: string }) => Promise<number>;
+  deleteFocus: (id: string) => Promise<void>;
+  saveMeal: (meal: Omit<Meal, 'id' | 'pointsAwarded'> & { id?: string }) => Promise<number>;
+  deleteMeal: (id: string) => Promise<void>;
+  addWater: (amountMl: number, recordedAt?: number) => Promise<number>;
+  deleteWater: (id: string) => Promise<void>;
+  addWeight: (weightKg: number, recordedAt?: number) => Promise<void>;
+  deleteWeight: (id: string) => Promise<void>;
+  saveSleep: (record: Omit<SleepRecord, 'id' | 'pointsAwarded'> & { id?: string }) => Promise<number>;
+  deleteSleep: (id: string) => Promise<void>;
+  saveLeisure: (activity: Omit<LeisureActivity, 'id' | 'pointsAwarded'> & { id?: string }) => Promise<number>;
+  deleteLeisure: (id: string) => Promise<void>;
+  exportBackup: () => Promise<string>;
+  restoreBackup: (rawJson: string) => Promise<void>;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export function AppProvider({ children }: { children: ReactNode }) {
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [settings, setSettings] = useState<UserSettings | null>(null);
+  const [configs, setConfigs] = useState<Record<AttributeKey, AttributeConfig>>(
+    {} as Record<AttributeKey, AttributeConfig>
+  );
+  const [progress, setProgress] = useState<Record<AttributeKey, AttributeProgress>>(
+    {} as Record<AttributeKey, AttributeProgress>
+  );
+  const [windows, setWindows] = useState<Record<AttributeKey, ActivityWindow>>(
+    {} as Record<AttributeKey, ActivityWindow>
+  );
+  const [transactions, setTransactions] = useState<ProgressionTransaction[]>([]);
+  const [workouts, setWorkouts] = useState<Workout[]>([]);
+  const [cardioSessions, setCardioSessions] = useState<CardioSession[]>([]);
+  const [focusSessions, setFocusSessions] = useState<FocusSession[]>([]);
+  const [meals, setMeals] = useState<Meal[]>([]);
+  const [waterRecords, setWaterRecords] = useState<WaterRecord[]>([]);
+  const [weightRecords, setWeightRecords] = useState<WeightRecord[]>([]);
+  const [sleepRecords, setSleepRecords] = useState<SleepRecord[]>([]);
+  const [leisureActivities, setLeisureActivities] = useState<LeisureActivity[]>([]);
+  const [unifiedActivities, setUnifiedActivities] = useState<UnifiedActivityItem[]>([]);
+  const [clockTamperWarning, setClockTamperWarning] = useState(false);
+
+  const dbRef = useRef<SqlAdapter | null>(null);
+
+  const syncAndLoad = useCallback(async () => {
+    try {
+      const db = dbRef.current ?? (await getDatabase());
+      dbRef.current = db;
+
+      const userRepo = new UserRepository(db);
+      const progRepo = new ProgressionRepository(db);
+      const actRepo = new ActivitiesRepository(db);
+
+      const now = Date.now();
+      const [
+        loadedProfile,
+        loadedSettings,
+        loadedConfigs,
+        loadedProgress,
+        loadedWindows,
+      ] = await Promise.all([
+        userRepo.getProfile(),
+        userRepo.getSettings(),
+        progRepo.getAllAttributeConfigs(),
+        progRepo.getAllProgress(),
+        progRepo.getLatestWindows(),
+      ]);
+
+      const cfgMap = {} as Record<AttributeKey, AttributeConfig>;
+      for (const c of loadedConfigs) cfgMap[c.key] = c;
+
+      const progMap = {} as Record<AttributeKey, AttributeProgress>;
+      for (const p of loadedProgress) progMap[p.attributeKey] = p;
+
+      const tampered = detectClockTampering(now, loadedSettings.lastSeenTimestamp);
+      if (tampered) {
+        setClockTamperWarning(true);
+      }
+
+      // Recalcula estado das janelas com timestamps reais (se não houve regressão de relógio)
+      const effectiveNow = tampered ? loadedSettings.lastSeenTimestamp : now;
+      const updatedWindows = { ...loadedWindows };
+      const updatedProgress = { ...progMap };
+      const newTxs: ProgressionTransaction[] = [];
+
+      await db.transaction(async () => {
+        for (const key of ATTRIBUTE_ORDER) {
+          const w = updatedWindows[key];
+          const p = updatedProgress[key];
+          const c = cfgMap[key];
+          if (!w || !p || !c) continue;
+
+          const res = evaluateWindowState({
+            window: w,
+            progress: p,
+            config: c,
+            now: effectiveNow,
+          });
+          if (res.stateChanged || res.transactions.length > 0) {
+            updatedWindows[key] = res.window;
+            updatedProgress[key] = res.progress;
+            await progRepo.saveWindow(res.window);
+            await progRepo.saveProgress(res.progress);
+            if (res.transactions.length > 0) {
+              newTxs.push(...res.transactions);
+              await progRepo.insertTransactions(res.transactions);
+            }
+          }
+        }
+
+        const nextSettings: UserSettings = {
+          ...loadedSettings,
+          lastSeenTimestamp: Math.max(loadedSettings.lastSeenTimestamp, now),
+          clockTamperDetected: tampered || loadedSettings.clockTamperDetected,
+        };
+        await userRepo.saveSettings(nextSettings, now);
+        setSettings(nextSettings);
+      });
+
+      const [
+        loadedTxs,
+        loadedWorkouts,
+        loadedCardios,
+        loadedFocuses,
+        loadedMeals,
+        loadedWaters,
+        loadedWeights,
+        loadedSleeps,
+        loadedLeisures,
+        loadedUnified,
+      ] = await Promise.all([
+        progRepo.getTransactions(undefined, 150),
+        actRepo.listWorkouts(),
+        actRepo.listCardioSessions(),
+        actRepo.listFocusSessions(),
+        actRepo.listMeals(),
+        actRepo.listWaterRecords(),
+        actRepo.listWeightRecords(),
+        actRepo.listSleepRecords(),
+        actRepo.listLeisureActivities(),
+        actRepo.listUnifiedActivities(),
+      ]);
+
+      setProfile(loadedProfile);
+      setConfigs(cfgMap);
+      setProgress(updatedProgress);
+      setWindows(updatedWindows);
+      setTransactions(loadedTxs);
+      setWorkouts(loadedWorkouts);
+      setCardioSessions(loadedCardios);
+      setFocusSessions(loadedFocuses);
+      setMeals(loadedMeals);
+      setWaterRecords(loadedWaters);
+      setWeightRecords(loadedWeights);
+      setSleepRecords(loadedSleeps);
+      setLeisureActivities(loadedLeisures);
+      setUnifiedActivities(loadedUnified);
+      setError(null);
+
+      void rescheduleWindowNotifications(updatedWindows, loadedSettings.notifications, effectiveNow);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao carregar dados locais.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void syncAndLoad();
+
+    let removeListener: (() => void) | undefined;
+    if (Capacitor.isNativePlatform()) {
+      const handle = CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) {
+          void syncAndLoad();
+        }
+      });
+      removeListener = () => {
+        void handle.then((h) => h.remove());
+      };
+    }
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void syncAndLoad();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      removeListener?.();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [syncAndLoad]);
+
+  const applyActivityProgression = useCallback(
+    async (key: AttributeKey, now: number, allowBonus = true): Promise<number> => {
+      const db = dbRef.current ?? (await getDatabase());
+      const progRepo = new ProgressionRepository(db);
+      const w = windows[key];
+      const p = progress[key];
+      const c = configs[key];
+      if (!w || !p || !c) return 0;
+
+      const result = registerValidActivity({
+        window: w,
+        progress: p,
+        config: c,
+        now,
+        allowBonus,
+      });
+
+      await progRepo.saveWindow(result.window);
+      await progRepo.saveProgress(result.progress);
+      if (result.transactions.length > 0) {
+        await progRepo.insertTransactions(result.transactions);
+      }
+
+      return result.pointsAwarded;
+    },
+    [configs, progress, windows]
+  );
+
+  const updateProfile = useCallback(
+    async (data: { name: string; avatarColor: string; avatarImage?: string | null }) => {
+      const db = dbRef.current ?? (await getDatabase());
+      const userRepo = new UserRepository(db);
+      const updated = await userRepo.updateProfile(data);
+      setProfile(updated);
+    },
+    []
+  );
+
+  const updateAttributeConfig = useCallback(
+    async (config: AttributeConfig) => {
+      const db = dbRef.current ?? (await getDatabase());
+      const progRepo = new ProgressionRepository(db);
+      await progRepo.updateAttributeConfig(config);
+      await syncAndLoad();
+    },
+    [syncAndLoad]
+  );
+
+  const updateSettings = useCallback(
+    async (next: UserSettings) => {
+      const db = dbRef.current ?? (await getDatabase());
+      const userRepo = new UserRepository(db);
+      await userRepo.saveSettings(next);
+      setSettings(next);
+      void rescheduleWindowNotifications(windows, next.notifications);
+    },
+    [windows]
+  );
+
+  const togglePauseAttribute = useCallback(
+    async (key: AttributeKey, reason = 'Pausa programada') => {
+      const db = dbRef.current ?? (await getDatabase());
+      const progRepo = new ProgressionRepository(db);
+      const w = windows[key];
+      const c = configs[key];
+      if (!w || !c) return;
+      const now = Date.now();
+      const nextWin =
+        w.state === 'PAUSED'
+          ? resumeAttributeWindow(w, c, now)
+          : pauseAttributeWindow(w, reason, now);
+      await progRepo.saveWindow(nextWin);
+      await syncAndLoad();
+    },
+    [configs, syncAndLoad, windows]
+  );
+
+  const saveWorkout = useCallback(
+    async (input: Omit<Workout, 'id' | 'pointsAwarded'> & { id?: string }): Promise<number> => {
+      const db = dbRef.current ?? (await getDatabase());
+      const actRepo = new ActivitiesRepository(db);
+      const isEdit = Boolean(input.id);
+      const id = input.id ?? makeId('wk');
+
+      let pointsAwarded = 0;
+      await db.transaction(async () => {
+        if (!isEdit) {
+          pointsAwarded = await applyActivityProgression('strength', input.performedAt);
+        } else {
+          const existing = workouts.find((w) => w.id === id);
+          pointsAwarded = existing?.pointsAwarded ?? 0;
+        }
+        await actRepo.saveWorkout({
+          ...input,
+          id,
+          pointsAwarded,
+          exercises: input.exercises.map((ex) => ({
+            ...ex,
+            workoutId: id,
+          })),
+        });
+      });
+
+      await syncAndLoad();
+      return pointsAwarded;
+    },
+    [applyActivityProgression, syncAndLoad, workouts]
+  );
+
+  const deleteWorkout = useCallback(
+    async (id: string) => {
+      const db = dbRef.current ?? (await getDatabase());
+      await new ActivitiesRepository(db).deleteWorkout(id);
+      await syncAndLoad();
+    },
+    [syncAndLoad]
+  );
+
+  const saveCardio = useCallback(
+    async (input: Omit<CardioSession, 'id' | 'pointsAwarded'> & { id?: string }): Promise<number> => {
+      const db = dbRef.current ?? (await getDatabase());
+      const actRepo = new ActivitiesRepository(db);
+      const isEdit = Boolean(input.id);
+      const id = input.id ?? makeId('car');
+      let pointsAwarded = 0;
+
+      await db.transaction(async () => {
+        if (!isEdit) {
+          pointsAwarded = await applyActivityProgression('cardio', input.performedAt);
+        } else {
+          pointsAwarded = cardioSessions.find((c) => c.id === id)?.pointsAwarded ?? 0;
+        }
+        await actRepo.saveCardioSession({ ...input, id, pointsAwarded });
+      });
+
+      await syncAndLoad();
+      return pointsAwarded;
+    },
+    [applyActivityProgression, cardioSessions, syncAndLoad]
+  );
+
+  const deleteCardio = useCallback(
+    async (id: string) => {
+      const db = dbRef.current ?? (await getDatabase());
+      await new ActivitiesRepository(db).deleteCardioSession(id);
+      await syncAndLoad();
+    },
+    [syncAndLoad]
+  );
+
+  const saveFocus = useCallback(
+    async (input: Omit<FocusSession, 'id' | 'pointsAwarded'> & { id?: string }): Promise<number> => {
+      const db = dbRef.current ?? (await getDatabase());
+      const actRepo = new ActivitiesRepository(db);
+      const isEdit = Boolean(input.id);
+      const id = input.id ?? makeId('foc');
+      let pointsAwarded = 0;
+
+      await db.transaction(async () => {
+        if (!isEdit && input.completed) {
+          pointsAwarded = await applyActivityProgression('focus', input.endedAt);
+        } else if (isEdit) {
+          pointsAwarded = focusSessions.find((f) => f.id === id)?.pointsAwarded ?? 0;
+        }
+        await actRepo.saveFocusSession({ ...input, id, pointsAwarded });
+      });
+
+      await syncAndLoad();
+      return pointsAwarded;
+    },
+    [applyActivityProgression, focusSessions, syncAndLoad]
+  );
+
+  const deleteFocus = useCallback(
+    async (id: string) => {
+      const db = dbRef.current ?? (await getDatabase());
+      await new ActivitiesRepository(db).deleteFocusSession(id);
+      await syncAndLoad();
+    },
+    [syncAndLoad]
+  );
+
+  const saveMeal = useCallback(
+    async (input: Omit<Meal, 'id' | 'pointsAwarded'> & { id?: string }): Promise<number> => {
+      const db = dbRef.current ?? (await getDatabase());
+      const actRepo = new ActivitiesRepository(db);
+      const isEdit = Boolean(input.id);
+      const id = input.id ?? makeId('meal');
+      let pointsAwarded = 0;
+
+      await db.transaction(async () => {
+        if (!isEdit) {
+          pointsAwarded = await applyActivityProgression('nutrition', input.recordedAt);
+        } else {
+          pointsAwarded = meals.find((m) => m.id === id)?.pointsAwarded ?? 0;
+        }
+        await actRepo.saveMeal({
+          ...input,
+          id,
+          pointsAwarded,
+          items: input.items.map((item) => ({ ...item, mealId: id })),
+        });
+      });
+
+      await syncAndLoad();
+      return pointsAwarded;
+    },
+    [applyActivityProgression, meals, syncAndLoad]
+  );
+
+  const deleteMeal = useCallback(
+    async (id: string) => {
+      const db = dbRef.current ?? (await getDatabase());
+      await new ActivitiesRepository(db).deleteMeal(id);
+      await syncAndLoad();
+    },
+    [syncAndLoad]
+  );
+
+  const addWater = useCallback(
+    async (amountMl: number, recordedAt = Date.now()): Promise<number> => {
+      const db = dbRef.current ?? (await getDatabase());
+      const actRepo = new ActivitiesRepository(db);
+      let pointsAwarded = 0;
+      await db.transaction(async () => {
+        await actRepo.saveWaterRecord({ id: makeId('wat'), amountMl, recordedAt });
+        // Água também conta como atividade válida se a janela ainda estiver aberta
+        if (windows.nutrition?.state === 'ACTIVE' || windows.nutrition?.state === 'CLOSED') {
+          pointsAwarded = await applyActivityProgression('nutrition', recordedAt, false);
+        }
+      });
+      await syncAndLoad();
+      return pointsAwarded;
+    },
+    [applyActivityProgression, syncAndLoad, windows.nutrition?.state]
+  );
+
+  const deleteWater = useCallback(
+    async (id: string) => {
+      const db = dbRef.current ?? (await getDatabase());
+      await new ActivitiesRepository(db).deleteWaterRecord(id);
+      await syncAndLoad();
+    },
+    [syncAndLoad]
+  );
+
+  const addWeight = useCallback(
+    async (weightKg: number, recordedAt = Date.now()) => {
+      const db = dbRef.current ?? (await getDatabase());
+      await new ActivitiesRepository(db).saveWeightRecord({
+        id: makeId('wgt'),
+        weightKg,
+        recordedAt,
+      });
+      await syncAndLoad();
+    },
+    [syncAndLoad]
+  );
+
+  const deleteWeight = useCallback(
+    async (id: string) => {
+      const db = dbRef.current ?? (await getDatabase());
+      await new ActivitiesRepository(db).deleteWeightRecord(id);
+      await syncAndLoad();
+    },
+    [syncAndLoad]
+  );
+
+  const saveSleep = useCallback(
+    async (input: Omit<SleepRecord, 'id' | 'pointsAwarded'> & { id?: string }): Promise<number> => {
+      const db = dbRef.current ?? (await getDatabase());
+      const actRepo = new ActivitiesRepository(db);
+      const isEdit = Boolean(input.id);
+      const id = input.id ?? makeId('slp');
+      let pointsAwarded = 0;
+
+      await db.transaction(async () => {
+        if (!isEdit) {
+          pointsAwarded = await applyActivityProgression('sleep', input.recordedAt);
+        } else {
+          pointsAwarded = sleepRecords.find((s) => s.id === id)?.pointsAwarded ?? 0;
+        }
+        await actRepo.saveSleepRecord({ ...input, id, pointsAwarded });
+      });
+
+      await syncAndLoad();
+      return pointsAwarded;
+    },
+    [applyActivityProgression, sleepRecords, syncAndLoad]
+  );
+
+  const deleteSleep = useCallback(
+    async (id: string) => {
+      const db = dbRef.current ?? (await getDatabase());
+      await new ActivitiesRepository(db).deleteSleepRecord(id);
+      await syncAndLoad();
+    },
+    [syncAndLoad]
+  );
+
+  const saveLeisure = useCallback(
+    async (input: Omit<LeisureActivity, 'id' | 'pointsAwarded'> & { id?: string }): Promise<number> => {
+      const db = dbRef.current ?? (await getDatabase());
+      const actRepo = new ActivitiesRepository(db);
+      const isEdit = Boolean(input.id);
+      const id = input.id ?? makeId('lei');
+      let pointsAwarded = 0;
+
+      await db.transaction(async () => {
+        if (!isEdit) {
+          pointsAwarded = await applyActivityProgression('leisure', input.performedAt);
+        } else {
+          pointsAwarded = leisureActivities.find((l) => l.id === id)?.pointsAwarded ?? 0;
+        }
+        await actRepo.saveLeisureActivity({ ...input, id, pointsAwarded });
+      });
+
+      await syncAndLoad();
+      return pointsAwarded;
+    },
+    [applyActivityProgression, leisureActivities, syncAndLoad]
+  );
+
+  const deleteLeisure = useCallback(
+    async (id: string) => {
+      const db = dbRef.current ?? (await getDatabase());
+      await new ActivitiesRepository(db).deleteLeisureActivity(id);
+      await syncAndLoad();
+    },
+    [syncAndLoad]
+  );
+
+  const exportBackup = useCallback(async (): Promise<string> => {
+    const db = dbRef.current ?? (await getDatabase());
+    const payload = await exportDatabaseToJson(db);
+    return saveAndShareBackupFile(payload);
+  }, []);
+
+  const restoreBackup = useCallback(
+    async (rawJson: string): Promise<void> => {
+      const db = dbRef.current ?? (await getDatabase());
+      const validated = validateBackupJson(rawJson);
+      await restoreDatabaseFromBackup(db, validated);
+      await syncAndLoad();
+    },
+    [syncAndLoad]
+  );
+
+  const value = useMemo<AppContextValue>(
+    () => ({
+      loading,
+      error,
+      profile,
+      settings,
+      configs,
+      progress,
+      windows,
+      transactions,
+      workouts,
+      cardioSessions,
+      focusSessions,
+      meals,
+      waterRecords,
+      weightRecords,
+      sleepRecords,
+      leisureActivities,
+      unifiedActivities,
+      clockTamperWarning,
+      dismissClockWarning: () => setClockTamperWarning(false),
+      refreshAll: syncAndLoad,
+      updateProfile,
+      updateAttributeConfig,
+      updateSettings,
+      togglePauseAttribute,
+      saveWorkout,
+      deleteWorkout,
+      saveCardio,
+      deleteCardio,
+      saveFocus,
+      deleteFocus,
+      saveMeal,
+      deleteMeal,
+      addWater,
+      deleteWater,
+      addWeight,
+      deleteWeight,
+      saveSleep,
+      deleteSleep,
+      saveLeisure,
+      deleteLeisure,
+      exportBackup,
+      restoreBackup,
+    }),
+    [
+      loading,
+      error,
+      profile,
+      settings,
+      configs,
+      progress,
+      windows,
+      transactions,
+      workouts,
+      cardioSessions,
+      focusSessions,
+      meals,
+      waterRecords,
+      weightRecords,
+      sleepRecords,
+      leisureActivities,
+      unifiedActivities,
+      clockTamperWarning,
+      syncAndLoad,
+      updateProfile,
+      updateAttributeConfig,
+      updateSettings,
+      togglePauseAttribute,
+      saveWorkout,
+      deleteWorkout,
+      saveCardio,
+      deleteCardio,
+      saveFocus,
+      deleteFocus,
+      saveMeal,
+      deleteMeal,
+      addWater,
+      deleteWater,
+      addWeight,
+      deleteWeight,
+      saveSleep,
+      deleteSleep,
+      saveLeisure,
+      deleteLeisure,
+      exportBackup,
+      restoreBackup,
+    ]
+  );
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp deve ser usado dentro de AppProvider');
+  return ctx;
+}

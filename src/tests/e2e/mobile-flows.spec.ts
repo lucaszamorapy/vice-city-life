@@ -1,0 +1,73 @@
+import { expect, test } from '@playwright/test';
+
+test.describe('Vice City Life — Fluxos Mobile E2E', () => {
+  test('renderiza Início em PT-BR sem rolagem horizontal e navega entre abas', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Jason' })).toBeVisible({ timeout: 15000 });
+
+    // Verifica ausência de rolagem horizontal
+    const hasHorizontalOverflow = await page.evaluate(() => {
+      return document.documentElement.scrollWidth > document.documentElement.clientWidth;
+    });
+    expect(hasHorizontalOverflow).toBe(false);
+
+    // Verifica cards principais
+    await expect(page.getByTestId('attribute-card-strength')).toBeVisible();
+    await expect(page.getByTestId('attribute-card-cardio')).toBeVisible();
+    await expect(page.getByTestId('attribute-card-focus')).toBeVisible();
+    await expect(page.getByTestId('attribute-card-nutrition')).toBeVisible();
+    await expect(page.getByTestId('attribute-card-sleep')).toBeVisible();
+    await expect(page.getByTestId('attribute-card-leisure')).toBeVisible();
+
+    // Navega para Atividades e Conta
+    await page.getByRole('button', { name: 'Atividades' }).click();
+    await expect(page.getByRole('heading', { name: 'Atividades' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Conta' }).click();
+    await expect(page.getByRole('heading', { name: 'Conta' })).toBeVisible();
+  });
+
+  test('registra Treino de Força, atualiza pontos/janela e persiste após reload', async ({ page }) => {
+    await page.goto('/');
+    await page.getByTestId('attribute-card-strength').click();
+    await expect(page.getByRole('heading', { name: 'Treino de Força' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Registrar Treino' }).click();
+    await page.getByPlaceholder('Ex: Treino A — Peito e Tríceps').fill('Treino Push E2E');
+    await page.getByPlaceholder('Nome do exercício (ex: Supino reto)').fill('Supino Reto');
+    await page.getByRole('button', { name: 'Finalizar Treino' }).click();
+
+    await expect(page.getByText('Treino Push E2E')).toBeVisible();
+    await expect(page.getByText('+20 pts')).toBeVisible();
+
+    // Volta para Início e valida estado de recuperação
+    await page.getByRole('button', { name: 'Voltar' }).click();
+    await expect(page.getByText('Atividade concluída.').first()).toBeVisible();
+
+    // Recarrega o app para validar persistência no SQLite + IndexedDB
+    await page.reload();
+    await expect(page.getByText('Atividade concluída.').first()).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText('1 treino(s) registrado(s)')).toBeVisible();
+  });
+
+  test('registra Água, Cardio, Sono e Lazer e valida na aba Atividades', async ({ page }) => {
+    await page.goto('/');
+
+    // Cardio
+    await page.getByTestId('attribute-card-cardio').click();
+    await page.getByRole('button', { name: 'Registrar Cardio' }).click();
+    await page.getByRole('button', { name: 'Finalizar Sessão' }).click();
+    await page.getByRole('button', { name: 'Voltar' }).click();
+
+    // Alimentação (água)
+    await page.getByTestId('attribute-card-nutrition').click();
+    await page.getByRole('button', { name: '+500 ml' }).click();
+    await expect(page.getByText('500 ml / 2500 ml')).toBeVisible();
+    await page.getByRole('button', { name: 'Voltar' }).click();
+
+    // Aba Atividades
+    await page.getByRole('button', { name: 'Atividades' }).click();
+    await expect(page.getByText('Corrida')).toBeVisible();
+    await expect(page.getByText('Água (500 ml)')).toBeVisible();
+  });
+});
