@@ -84,35 +84,38 @@ export async function restoreDatabaseFromBackup(
   db: SqlAdapter,
   payload: BackupPayload
 ): Promise<void> {
-  await db.transaction(async () => {
-    await db.execute('PRAGMA foreign_keys = OFF;');
-    for (let i = TABLES_IN_INSERT_ORDER.length - 1; i >= 0; i--) {
-      const table = TABLES_IN_INSERT_ORDER[i];
-      await db.execute(`DELETE FROM ${table};`);
-    }
-
-    for (const table of TABLES_IN_INSERT_ORDER) {
-      const rows = payload.data[table] ?? [];
-      for (const row of rows) {
-        const cols = Object.keys(row);
-        if (cols.length === 0) continue;
-        const placeholders = cols.map(() => '?').join(', ');
-        const values = cols.map((c) => {
-          const val = row[c];
-          if (val === undefined) return null;
-          if (typeof val === 'string' || typeof val === 'number' || val === null) {
-            return val;
-          }
-          return JSON.stringify(val);
-        });
-        await db.run(
-          `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`,
-          values
-        );
+  await db.execute('PRAGMA foreign_keys = OFF;');
+  try {
+    await db.transaction(async () => {
+      for (let i = TABLES_IN_INSERT_ORDER.length - 1; i >= 0; i--) {
+        const table = TABLES_IN_INSERT_ORDER[i];
+        await db.execute(`DELETE FROM ${table};`);
       }
-    }
+
+      for (const table of TABLES_IN_INSERT_ORDER) {
+        const rows = payload.data[table] ?? [];
+        for (const row of rows) {
+          const cols = Object.keys(row);
+          if (cols.length === 0) continue;
+          const placeholders = cols.map(() => '?').join(', ');
+          const values = cols.map((c) => {
+            const val = row[c];
+            if (val === undefined) return null;
+            if (typeof val === 'string' || typeof val === 'number' || val === null) {
+              return val;
+            }
+            return JSON.stringify(val);
+          });
+          await db.run(
+            `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`,
+            values
+          );
+        }
+      }
+    });
+  } finally {
     await db.execute('PRAGMA foreign_keys = ON;');
-  });
+  }
 }
 
 export async function saveAndShareBackupFile(payload: BackupPayload): Promise<string> {

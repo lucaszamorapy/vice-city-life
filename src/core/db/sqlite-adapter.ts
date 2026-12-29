@@ -13,10 +13,49 @@ export interface SqlAdapter {
   close(): Promise<void>;
 }
 
+export type NativeSqliteConnectionLike = Pick<
+  SQLiteDBConnection,
+  | 'open'
+  | 'close'
+  | 'execute'
+  | 'run'
+  | 'query'
+  | 'beginTransaction'
+  | 'commitTransaction'
+  | 'rollbackTransaction'
+  | 'isTransactionActive'
+>;
+
 const DB_NAME = 'vice_city_life_db';
 const IDB_NAME = 'vice_city_life_idb';
 const IDB_STORE = 'sqlite_store';
 const IDB_KEY = 'db_binary';
+
+function summarizeSql(sql: string): string {
+  const normalized = sql.replace(/\s+/g, ' ').trim();
+  return normalized.length > 140 ? `${normalized.slice(0, 140)}...` : normalized;
+}
+
+function isPragmaStatement(sql: string): boolean {
+  return /^\s*PRAGMA\b/i.test(sql);
+}
+
+function isTransactionControlStatement(sql: string): boolean {
+  return /^\s*(BEGIN(\s+TRANSACTION|\s+DEFERRED|\s+IMMEDIATE|\s+EXCLUSIVE)?|COMMIT|END(\s+TRANSACTION)?|ROLLBACK)(\s*;)?\s*$/i.test(
+    sql
+  );
+}
+
+function toDetailedError(operation: string, sql: string | null, err: unknown): Error {
+  const baseMessage = err instanceof Error ? err.message : String(err);
+  const context = sql ? `${operation} [${summarizeSql(sql)}]` : operation;
+  const detailed = new Error(`${context}: ${baseMessage}`);
+  if (err instanceof Error && err.stack) {
+    detailed.stack = err.stack;
+  }
+  console.error(`[SQLite] Falha em ${context}:`, err);
+  return detailed;
+}
 
 function saveToIndexedDB(data: Uint8Array): Promise<void> {
   if (typeof indexedDB === 'undefined') return Promise.resolve();
@@ -79,7 +118,7 @@ function loadFromIndexedDB(): Promise<Uint8Array | null> {
   });
 }
 
-class WebSqlJsAdapter implements SqlAdapter {
+export class WebSqlJsAdapter implements SqlAdapter {
   private db: SqlJsDatabase;
   private transactionDepth = 0;
 
@@ -94,49 +133,74 @@ class WebSqlJsAdapter implements SqlAdapter {
   }
 
   async execute(sql: string): Promise<void> {
-    this.db.run(sql);
-    await this.persistIfNeeded();
+    try {
+      this.db.run(sql);
+      await this.persistIfNeeded();
+    } catch (err) {
+      throw toDetailedError('web.execute', sql, err);
+    }
   }
 
   async run(sql: string, params: SqlValue[] = []): Promise<void> {
-    const stmt = this.db.prepare(sql);
     try {
-      stmt.bind(params);
-      stmt.step();
-    } finally {
-      stmt.free();
+      const stmt = this.db.prepare(sql);
+      try {
+        stmt.bind(params);
+        stmt.step();
+      } finally {
+        stmt.free();
+      }
+      await this.persistIfNeeded();
+    } catch (err) {
+      throw toDetailedError('web.run', sql, err);
     }
-    await this.persistIfNeeded();
   }
 
   async query<T = SqlRow>(sql: string, params: SqlValue[] = []): Promise<T[]> {
-    const stmt = this.db.prepare(sql);
-    const rows: T[] = [];
     try {
-      stmt.bind(params);
-      while (stmt.step()) {
-        rows.push(stmt.getAsObject() as T);
+      const stmt = this.db.prepare(sql);
+      const rows: T[] = [];
+      try {
+        stmt.bind(params);
+        while (stmt.step()) {
+          rows.push(stmt.getAsObject() as T);
+        }
+      } finally {
+        stmt.free();
       }
-    } finally {
-      stmt.free();
+      return rows;
+    } catch (err) {
+      throw toDetailedError('web.query', sql, err);
     }
-    return rows;
   }
 
   async transaction(fn: () => Promise<void>): Promise<void> {
     const isOuter = this.transactionDepth === 0;
     this.transactionDepth += 1;
+    let begun = false;
+
     if (isOuter) {
-      this.db.run('BEGIN TRANSACTION;');
+      try {
+        this.db.run('BEGIN TRANSACTION;');
+        begun = true;
+      } catch (err) {
+        this.transactionDepth -= 1;
+        throw toDetailedError('web.beginTransaction', 'BEGIN TRANSACTION;', err);
+      }
     }
+
     try {
       await fn();
-      if (isOuter) {
+      if (isOuter && begun) {
         this.db.run('COMMIT;');
       }
     } catch (err) {
-      if (isOuter) {
-        this.db.run('ROLLBACK;');
+      if (isOuter && begun) {
+        try {
+          this.db.run('ROLLBACK;');
+        } catch (rollbackErr) {
+          console.error('[SQLite] Falha em web.rollbackTransaction:', rollbackErr);
+        }
       }
       throw err;
     } finally {
@@ -146,55 +210,140 @@ class WebSqlJsAdapter implements SqlAdapter {
   }
 
   async close(): Promise<void> {
-    await this.persistIfNeeded();
-    this.db.close();
+    try {
+      await this.persistIfNeeded();
+      this.db.close();
+    } catch (err) {
+      throw toDetailedError('web.close', null, err);
+    }
   }
 }
 
-class NativeCapacitorSqliteAdapter implements SqlAdapter {
-  private conn: SQLiteDBConnection;
+/**
+ * Adapter nativo para @capacitor-community/sqlite v7.0.3 (Android e iOS).
+ *
+ * Regras críticas da v7.0.3 no Android (`Database.java`):
+ * - `execute(sql, transaction)` e `run(sql, params, transaction)` usam `transaction = true` por padrão.
+ * - Chamar `execute('BEGIN TRANSACTION;')` abre uma transação automática e depois executa BEGIN SQL,
+ *   causando conflitos e o erro: "Cannot perform this operation because there is no current transaction."
+ * - Dentro de uma transação manual aberta com `beginTransaction()`, TODA chamada a `execute` e `run`
+ *   deve passar `transaction = false`.
+ * - Comandos `PRAGMA` devem ser executados com `transaction = false` (e fora de transações ativas).
+ */
+export class NativeCapacitorSqliteAdapter implements SqlAdapter {
+  private conn: NativeSqliteConnectionLike;
   private transactionDepth = 0;
 
-  constructor(conn: SQLiteDBConnection) {
+  constructor(conn: NativeSqliteConnectionLike) {
     this.conn = conn;
   }
 
+  private async hasActiveTransaction(): Promise<boolean> {
+    const status = await this.conn.isTransactionActive();
+    return Boolean(status?.result);
+  }
+
   async execute(sql: string): Promise<void> {
-    await this.conn.execute(sql);
+    if (isTransactionControlStatement(sql)) {
+      throw toDetailedError(
+        'native.execute',
+        sql,
+        new Error('Use db.transaction(...) em vez de executar BEGIN/COMMIT/ROLLBACK diretamente.')
+      );
+    }
+
+    const useAutoTransaction = this.transactionDepth === 0 && !isPragmaStatement(sql);
+    try {
+      await this.conn.execute(sql, useAutoTransaction);
+    } catch (err) {
+      throw toDetailedError(
+        `native.execute(transaction=${useAutoTransaction})`,
+        sql,
+        err
+      );
+    }
   }
 
   async run(sql: string, params: SqlValue[] = []): Promise<void> {
-    await this.conn.run(sql, params);
+    const useAutoTransaction = this.transactionDepth === 0;
+    try {
+      await this.conn.run(sql, params, useAutoTransaction);
+    } catch (err) {
+      throw toDetailedError(
+        `native.run(transaction=${useAutoTransaction})`,
+        sql,
+        err
+      );
+    }
   }
 
   async query<T = SqlRow>(sql: string, params: SqlValue[] = []): Promise<T[]> {
-    const res = await this.conn.query(sql, params);
-    return (res.values ?? []) as T[];
+    try {
+      const res = await this.conn.query(sql, params);
+      return (res.values ?? []) as T[];
+    } catch (err) {
+      throw toDetailedError('native.query', sql, err);
+    }
   }
 
   async transaction(fn: () => Promise<void>): Promise<void> {
     const isOuter = this.transactionDepth === 0;
-    this.transactionDepth += 1;
+    let startedHere = false;
+
     if (isOuter) {
-      await this.conn.execute('BEGIN TRANSACTION;');
+      const alreadyActive = await this.hasActiveTransaction();
+      if (!alreadyActive) {
+        try {
+          await this.conn.beginTransaction();
+          startedHere = true;
+        } catch (err) {
+          throw toDetailedError('native.beginTransaction', null, err);
+        }
+      }
     }
+
+    this.transactionDepth += 1;
+
     try {
       await fn();
-      if (isOuter) {
-        await this.conn.execute('COMMIT;');
+      if (isOuter && startedHere) {
+        const stillActive = await this.hasActiveTransaction();
+        if (stillActive) {
+          try {
+            await this.conn.commitTransaction();
+          } catch (err) {
+            throw toDetailedError('native.commitTransaction', null, err);
+          }
+        }
       }
     } catch (err) {
-      if (isOuter) {
-        await this.conn.execute('ROLLBACK;');
+      if (isOuter && startedHere) {
+        try {
+          const stillActive = await this.hasActiveTransaction();
+          if (stillActive) {
+            await this.conn.rollbackTransaction();
+          }
+        } catch (rollbackErr) {
+          console.error('[SQLite] Falha em native.rollbackTransaction:', rollbackErr);
+        }
       }
       throw err;
     } finally {
-      this.transactionDepth -= 1;
+      this.transactionDepth = Math.max(0, this.transactionDepth - 1);
     }
   }
 
   async close(): Promise<void> {
-    await this.conn.close();
+    try {
+      const stillActive = await this.hasActiveTransaction();
+      if (stillActive) {
+        console.warn('[SQLite] Transação ativa encontrada ao fechar conexão; executando rollback.');
+        await this.conn.rollbackTransaction();
+      }
+      await this.conn.close();
+    } catch (err) {
+      throw toDetailedError('native.close', null, err);
+    }
   }
 }
 
@@ -202,15 +351,23 @@ export async function createSqliteAdapter(options?: {
   inMemory?: boolean;
 }): Promise<SqlAdapter> {
   if (!options?.inMemory && Capacitor.isNativePlatform()) {
-    const sqlite = new SQLiteConnection(CapacitorSQLite);
-    const ret = await sqlite.checkConnectionsConsistency();
-    const isConn = (await sqlite.isConnection(DB_NAME, false)).result;
-    const conn =
-      ret.result && isConn
-        ? await sqlite.retrieveConnection(DB_NAME, false)
-        : await sqlite.createConnection(DB_NAME, false, 'no-encryption', 1, false);
-    await conn.open();
-    return new NativeCapacitorSqliteAdapter(conn);
+    try {
+      const sqlite = new SQLiteConnection(CapacitorSQLite);
+      const ret = await sqlite.checkConnectionsConsistency();
+      const isConn = (await sqlite.isConnection(DB_NAME, false)).result;
+      const conn =
+        ret.result && isConn
+          ? await sqlite.retrieveConnection(DB_NAME, false)
+          : await sqlite.createConnection(DB_NAME, false, 'no-encryption', 1, false);
+      await conn.open();
+
+      const adapter = new NativeCapacitorSqliteAdapter(conn);
+      await adapter.execute('PRAGMA foreign_keys = ON;');
+      console.info(`[SQLite] Conexão nativa aberta com sucesso (${DB_NAME}).`);
+      return adapter;
+    } catch (err) {
+      throw toDetailedError('native.openDatabase', null, err);
+    }
   }
 
   const SQL = await initSqlJs({
@@ -224,10 +381,14 @@ export async function createSqliteAdapter(options?: {
   });
 
   if (options?.inMemory) {
-    return new WebSqlJsAdapter(new SQL.Database());
+    const adapter = new WebSqlJsAdapter(new SQL.Database());
+    await adapter.execute('PRAGMA foreign_keys = ON;');
+    return adapter;
   }
 
   const savedBytes = await loadFromIndexedDB();
   const db = savedBytes ? new SQL.Database(savedBytes) : new SQL.Database();
-  return new WebSqlJsAdapter(db);
+  const adapter = new WebSqlJsAdapter(db);
+  await adapter.execute('PRAGMA foreign_keys = ON;');
+  return adapter;
 }

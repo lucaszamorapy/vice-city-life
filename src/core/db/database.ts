@@ -27,30 +27,47 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
 let dbPromise: Promise<SqlAdapter> | null = null;
 
 export async function runMigrations(db: SqlAdapter, now: number): Promise<void> {
-  await db.execute(
-    `CREATE TABLE IF NOT EXISTS schema_migrations (
-      version INTEGER PRIMARY KEY,
-      name TEXT NOT NULL,
-      applied_at INTEGER NOT NULL
-    );`
-  );
+  try {
+    // PRAGMA deve ser executado fora de transações no SQLite
+    await db.execute('PRAGMA foreign_keys = ON;');
+    await db.execute(
+      `CREATE TABLE IF NOT EXISTS schema_migrations (
+        version INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        applied_at INTEGER NOT NULL
+      );`
+    );
 
-  const applied = await db.query<{ version: number }>(
-    `SELECT version FROM schema_migrations ORDER BY version ASC`
-  );
-  const appliedVersions = new Set(applied.map((r) => Number(r.version)));
+    const applied = await db.query<{ version: number }>(
+      `SELECT version FROM schema_migrations ORDER BY version ASC`
+    );
+    const appliedVersions = new Set(applied.map((r) => Number(r.version)));
 
-  for (const migration of MIGRATIONS) {
-    if (appliedVersions.has(migration.version)) continue;
-    await db.transaction(async () => {
-      for (const stmt of migration.statements) {
-        await db.execute(stmt);
+    for (const migration of MIGRATIONS) {
+      if (appliedVersions.has(migration.version)) continue;
+      console.info(`[SQLite] Aplicando migration ${migration.version} (${migration.name})...`);
+      try {
+        await db.transaction(async () => {
+          for (const stmt of migration.statements) {
+            // PRAGMA não tem efeito dentro de transações no SQLite
+            if (/^\s*PRAGMA\b/i.test(stmt)) continue;
+            await db.execute(stmt);
+          }
+          await db.run(
+            `INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
+            [migration.version, migration.name, now]
+          );
+        });
+        console.info(`[SQLite] Migration ${migration.version} (${migration.name}) concluída.`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(`[SQLite] Erro na migration ${migration.version} (${migration.name}):`, err);
+        throw new Error(`Migration ${migration.version} (${migration.name}) falhou: ${msg}`);
       }
-      await db.run(
-        `INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
-        [migration.version, migration.name, now]
-      );
-    });
+    }
+  } catch (err) {
+    console.error('[SQLite] Falha ao executar migrations:', err);
+    throw err;
   }
 }
 
@@ -158,15 +175,25 @@ export async function initializeDatabase(options?: {
   now?: number;
 }): Promise<SqlAdapter> {
   const now = options?.now ?? Date.now();
-  const db = await createSqliteAdapter({ inMemory: options?.inMemory });
-  await runMigrations(db, now);
-  await seedInitialData(db, now);
-  return db;
+  try {
+    console.info('[SQLite] Iniciando banco de dados...');
+    const db = await createSqliteAdapter({ inMemory: options?.inMemory });
+    await runMigrations(db, now);
+    await seedInitialData(db, now);
+    console.info('[SQLite] Banco de dados pronto.');
+    return db;
+  } catch (err) {
+    console.error('[SQLite] Falha na inicialização do banco:', err);
+    throw err;
+  }
 }
 
 export function getDatabase(): Promise<SqlAdapter> {
   if (!dbPromise) {
-    dbPromise = initializeDatabase();
+    dbPromise = initializeDatabase().catch((err) => {
+      dbPromise = null;
+      throw err;
+    });
   }
   return dbPromise;
 }
