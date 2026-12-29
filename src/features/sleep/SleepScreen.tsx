@@ -86,6 +86,7 @@ export function SleepScreen({ onBack }: { onBack: () => void }) {
         subtitle={prog ? `Nível ${prog.currentLevel}/4 • ${getLevelName(prog.currentLevel)}` : undefined}
         accentColor={meta.color}
         onBack={onBack}
+        helpKey="sleep"
         rightAction={
           <button
             type="button"

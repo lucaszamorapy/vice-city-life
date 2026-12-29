@@ -88,6 +88,7 @@ export function LeisureScreen({ onBack }: { onBack: () => void }) {
         subtitle={prog ? `Nível ${prog.currentLevel}/4 • ${getLevelName(prog.currentLevel)}` : undefined}
         accentColor={meta.color}
         onBack={onBack}
+        helpKey="leisure"
         rightAction={
           <button
             type="button"

@@ -13,6 +13,7 @@ import { useApp } from '../../app/AppContext';
 import { requestNotificationPermission, sendTestNotification } from '../../core/notifications/notification-service';
 import { ATTRIBUTE_META, ATTRIBUTE_ORDER, WINDOW_STATE_LABELS } from '../../shared/constants/attributes';
 import { ConfirmDialog } from '../../shared/components/ConfirmDialog';
+import { HelpButton } from '../../shared/components/HelpButton';
 import type { AttributeKey } from '../../shared/types/domain';
 
 const AVATAR_COLORS = ['#A78BFA', '#F472B6', '#2DD4BF', '#FB923C', '#38BDF8', '#E879F9'];
@@ -104,9 +105,12 @@ export function AccountScreen() {
 
   return (
     <div className="space-y-6 pb-8 pt-2">
-      <header>
-        <h1 className="text-2xl font-bold tracking-tight text-white">Conta</h1>
-        <p className="text-xs text-zinc-400">Perfil, janelas, notificações e backup local</p>
+      <header className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-white">Conta</h1>
+          <p className="text-xs text-zinc-400">Perfil, janelas, notificações e backup local</p>
+        </div>
+        <HelpButton pageKey="account" />
       </header>
 
       {/* Perfil */}

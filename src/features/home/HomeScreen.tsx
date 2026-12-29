@@ -3,6 +3,7 @@ import { useApp } from '../../app/AppContext';
 import { ATTRIBUTE_ORDER } from '../../shared/constants/attributes';
 import type { AttributeKey } from '../../shared/types/domain';
 import { isSameDay } from '../../shared/utils/date';
+import { HelpButton } from '../../shared/components/HelpButton';
 import { AttributeCard } from './AttributeCard';
 
 interface HomeScreenProps {
@@ -85,20 +86,23 @@ export function HomeScreen({ onOpenAttribute }: HomeScreenProps) {
           <p className={`text-sm font-medium ${statusColor}`}>{statusLabel}</p>
         </div>
 
-        <div
-          className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/10 text-base font-bold text-[#0A0A0D]"
-          style={{ backgroundColor: profile?.avatarColor ?? '#A78BFA' }}
-          aria-label={`Avatar de ${profile?.name ?? 'Jason'}`}
-        >
-          {profile?.avatarImage ? (
-            <img
-              src={profile.avatarImage}
-              alt={profile.name}
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            initial
-          )}
+        <div className="flex items-center gap-2.5">
+          <HelpButton pageKey="home" compact />
+          <div
+            className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/10 text-base font-bold text-[#0A0A0D]"
+            style={{ backgroundColor: profile?.avatarColor ?? '#A78BFA' }}
+            aria-label={`Avatar de ${profile?.name ?? 'Jason'}`}
+          >
+            {profile?.avatarImage ? (
+              <img
+                src={profile.avatarImage}
+                alt={profile.name}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              initial
+            )}
+          </div>
         </div>
       </header>
 

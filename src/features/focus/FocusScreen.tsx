@@ -159,6 +159,7 @@ export function FocusScreen({ onBack }: { onBack: () => void }) {
         subtitle={prog ? `Nível ${prog.currentLevel}/4 • ${getLevelName(prog.currentLevel)}` : undefined}
         accentColor={meta.color}
         onBack={onBack}
+        helpKey="focus"
         rightAction={
           !activeTimer && (
             <button

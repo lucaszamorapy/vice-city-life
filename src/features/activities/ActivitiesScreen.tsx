@@ -4,6 +4,7 @@ import { Calendar, Clock } from 'lucide-react';
 import { useApp } from '../../app/AppContext';
 import { ATTRIBUTE_META, ATTRIBUTE_ORDER } from '../../shared/constants/attributes';
 import { AttributeIcon } from '../../shared/components/AttributeIcon';
+import { HelpButton } from '../../shared/components/HelpButton';
 import type { AttributeKey } from '../../shared/types/domain';
 import { formatDateTimeBr, formatDurationMinutes, isSameDay } from '../../shared/utils/date';
 
@@ -41,9 +42,12 @@ export function ActivitiesScreen() {
 
   return (
     <div className="space-y-5 pb-6 pt-2">
-      <header>
-        <h1 className="text-2xl font-bold tracking-tight text-white">Atividades</h1>
-        <p className="text-xs text-zinc-400">Histórico geral, filtros e estatísticas</p>
+      <header className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-white">Atividades</h1>
+          <p className="text-xs text-zinc-400">Histórico geral, filtros e estatísticas</p>
+        </div>
+        <HelpButton pageKey="activities" />
       </header>
 
       {/* Filtros de Período */}

@@ -215,6 +215,7 @@ export function StrengthScreen({ onBack }: { onBack: () => void }) {
         subtitle={prog ? `Nível ${prog.currentLevel}/4 • ${getLevelName(prog.currentLevel)}` : undefined}
         accentColor={meta.color}
         onBack={onBack}
+        helpKey="strength"
         rightAction={
           <button
             type="button"

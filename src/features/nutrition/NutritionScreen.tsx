@@ -112,6 +112,7 @@ export function NutritionScreen({ onBack }: { onBack: () => void }) {
         subtitle={prog ? `Nível ${prog.currentLevel}/4 • ${getLevelName(prog.currentLevel)}` : undefined}
         accentColor={meta.color}
         onBack={onBack}
+        helpKey="nutrition"
         rightAction={
           <button
             type="button"

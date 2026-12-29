@@ -108,4 +108,43 @@ test.describe('Vice City Life — Fluxos Mobile E2E', () => {
     await expect(page.getByTestId('attribute-card-strength')).toContainText('Janela ativa');
     await expect(page.getByTestId('attribute-card-strength')).toContainText('(0 pts)');
   });
+
+  test('exibe botão Ajuda contextual em todas as páginas do aplicativo', async ({ page }) => {
+    await page.goto('/');
+
+    // Início
+    await page.getByTestId('help-button-home').click();
+    await expect(page.getByRole('heading', { name: 'Ajuda — Início' })).toBeVisible();
+    await page.getByRole('button', { name: 'Entendi' }).click();
+
+    // 6 telas de atributos
+    const attrs: Array<[string, string]> = [
+      ['strength', 'Ajuda — Treino de Força'],
+      ['cardio', 'Ajuda — Treino Cardiovascular'],
+      ['focus', 'Ajuda — Foco'],
+      ['nutrition', 'Ajuda — Alimentação'],
+      ['sleep', 'Ajuda — Sono'],
+      ['leisure', 'Ajuda — Lazer'],
+    ];
+
+    for (const [key, expectedTitle] of attrs) {
+      await page.getByTestId(`attribute-card-${key}`).click();
+      await page.getByTestId(`help-button-${key}`).click();
+      await expect(page.getByRole('heading', { name: expectedTitle })).toBeVisible();
+      await page.getByRole('button', { name: 'Entendi' }).click();
+      await page.getByRole('button', { name: 'Voltar' }).click();
+    }
+
+    // Atividades
+    await page.getByRole('button', { name: 'Atividades' }).click();
+    await page.getByTestId('help-button-activities').click();
+    await expect(page.getByRole('heading', { name: 'Ajuda — Atividades' })).toBeVisible();
+    await page.getByRole('button', { name: 'Entendi' }).click();
+
+    // Conta
+    await page.getByRole('button', { name: 'Conta' }).click();
+    await page.getByTestId('help-button-account').click();
+    await expect(page.getByRole('heading', { name: 'Ajuda — Conta' })).toBeVisible();
+    await page.getByRole('button', { name: 'Entendi' }).click();
+  });
 });
