@@ -88,4 +88,24 @@ test.describe('Vice City Life — Fluxos Mobile E2E', () => {
     await expect(page.getByText('+20 pts').first()).toBeVisible();
     await expect(page.getByText('1x concluído')).toBeVisible();
   });
+
+  test('ao excluir treino, reverte pontos e janela volta para Ativa', async ({ page }) => {
+    await page.goto('/');
+    await page.getByTestId('attribute-card-strength').click();
+
+    await page.getByRole('button', { name: 'Registrar Treino' }).click();
+    await page.getByPlaceholder('Ex: Treino A — Peito e Tríceps').fill('Treino Temporário');
+    await page.getByPlaceholder('Nome do exercício (ex: Supino reto)').fill('Agachamento');
+    await page.getByRole('button', { name: 'Finalizar Treino' }).click();
+
+    await expect(page.getByText('Treino Temporário')).toBeVisible();
+    await page.getByText('Treino Temporário').click();
+    await page.getByRole('button', { name: 'Excluir' }).click();
+    await page.getByRole('button', { name: 'Excluir' }).last().click();
+
+    await expect(page.getByText('Nenhum treino registrado')).toBeVisible();
+    await page.getByRole('button', { name: 'Voltar' }).click();
+    await expect(page.getByTestId('attribute-card-strength')).toContainText('Janela ativa');
+    await expect(page.getByTestId('attribute-card-strength')).toContainText('(0 pts)');
+  });
 });

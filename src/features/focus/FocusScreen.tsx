@@ -85,14 +85,17 @@ export function FocusScreen({ onBack }: { onBack: () => void }) {
   const finishTimer = async () => {
     if (!activeTimer) return;
     const endedAt = Date.now();
-    const durationMin = Math.max(1, Math.round((endedAt - activeTimer.startedAt) / 60000));
+    const elapsedSeconds = Math.max(0, Math.floor((endedAt - activeTimer.startedAt) / 1000));
+    const durationMin = Math.floor(elapsedSeconds / 60);
+    const isValidCompleted = durationMin >= 1;
+
     await saveFocus({
       title: activeTimer.title,
       category: activeTimer.category,
       targetMinutes: activeTimer.targetMinutes,
       durationMinutes: durationMin,
-      completed: true,
-      notes: '',
+      completed: isValidCompleted,
+      notes: isValidCompleted ? '' : `Sessão encerrada com ${elapsedSeconds}s (mínimo 1 min para concluir)`,
       startedAt: activeTimer.startedAt,
       endedAt,
     });
@@ -270,9 +273,10 @@ export function FocusScreen({ onBack }: { onBack: () => void }) {
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <Clock size={12} />
-                  {formatDurationMinutes(f.durationMinutes)}
+                  {f.durationMinutes === 0 ? '< 1 min' : formatDurationMinutes(f.durationMinutes)}
                 </span>
               </div>
+              {f.notes && <p className="mt-1.5 text-xs text-zinc-400">{f.notes}</p>}
             </div>
           ))}
         </div>

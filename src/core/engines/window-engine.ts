@@ -333,6 +333,76 @@ export function registerValidActivity(params: {
 }
 
 /**
+ * Reverte pontos e estado da janela quando um registro de atividade é excluído.
+ * Se o registro pertencia ao ciclo atual e não restam outras atividades válidas no ciclo,
+ * a janela volta para ACTIVE (não fica marcada como concluída).
+ */
+export function revertWindowOnActivityDelete(params: {
+  window: ActivityWindow;
+  progress: AttributeProgress;
+  now: number;
+  deletedPointsAwarded: number;
+  deletedTimestamp: number;
+  hasOtherValidActivitiesInWindow: boolean;
+}): {
+  window: ActivityWindow;
+  progress: AttributeProgress;
+  transaction: ProgressionTransaction | null;
+} {
+  const {
+    window,
+    progress,
+    now,
+    deletedPointsAwarded,
+    deletedTimestamp,
+    hasOtherValidActivitiesInWindow,
+  } = params;
+
+  let nextWindow = { ...window };
+  let nextProgress = { ...progress };
+  let transaction: ProgressionTransaction | null = null;
+
+  const isInCurrentWindow = deletedTimestamp >= window.openedAt;
+
+  if (deletedPointsAwarded > 0) {
+    const applied = applyPointsDelta({
+      progress: nextProgress,
+      delta: -deletedPointsAwarded,
+      reason: 'Registro excluído — pontos revertidos',
+      type: 'MANUAL_ADJUST',
+      windowId: nextWindow.id,
+      now,
+      transactionId: generateId('tx'),
+    });
+    nextProgress = applied.updatedProgress;
+    transaction = applied.transaction;
+  }
+
+  if (isInCurrentWindow) {
+    if (!hasOtherValidActivitiesInWindow) {
+      if (nextWindow.state === 'COMPLETED' || nextWindow.state === 'RECOVERY') {
+        nextWindow = {
+          ...nextWindow,
+          state: 'ACTIVE',
+          completedAt: null,
+          recoveryEndsAt: null,
+          bonusCount: 0,
+          updatedAt: now,
+        };
+      }
+    } else if (deletedPointsAwarded > 0 && deletedPointsAwarded <= POINTS_BONUS_MAX && nextWindow.bonusCount > 0) {
+      nextWindow = {
+        ...nextWindow,
+        bonusCount: nextWindow.bonusCount - 1,
+        updatedAt: now,
+      };
+    }
+  }
+
+  return { window: nextWindow, progress: nextProgress, transaction };
+}
+
+/**
  * Pausa um atributo (suspende contagem da janela e penalidades).
  */
 export function pauseAttributeWindow(

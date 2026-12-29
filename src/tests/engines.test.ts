@@ -14,6 +14,7 @@ import {
   pauseAttributeWindow,
   registerValidActivity,
   resumeAttributeWindow,
+  revertWindowOnActivityDelete,
 } from '../core/engines/window-engine';
 import { initializeDatabase } from '../core/db/database';
 import { ActivitiesRepository } from '../core/db/repositories/activities-repository';
@@ -227,6 +228,35 @@ describe('Window Engine (Activity Windows com relógio controlado)', () => {
     expect(detectClockTampering(1_000_000, 1_500_000)).toBe(true);
     expect(detectClockTampering(1_500_000, 1_500_000)).toBe(false);
     expect(GRACE_PERIOD_MS).toBe(12 * HOUR_MS);
+  });
+
+  it('reverte pontos e reabre janela para ACTIVE ao excluir único registro do ciclo', () => {
+    const clock = createControlledClock(Date.UTC(2026, 5, 1, 10, 0, 0));
+    const win = openNewWindow('strength', strengthConfig, clock.now());
+    const prog = createInitialProgress('strength', clock.now());
+
+    clock.advanceBy(1 * HOUR_MS);
+    const done = registerValidActivity({
+      window: win,
+      progress: prog,
+      config: strengthConfig,
+      now: clock.now(),
+    });
+    expect(done.window.state).toBe('RECOVERY');
+    expect(done.progress.points).toBe(20);
+
+    clock.advanceBy(10 * 60 * 1000);
+    const reverted = revertWindowOnActivityDelete({
+      window: done.window,
+      progress: done.progress,
+      now: clock.now(),
+      deletedPointsAwarded: 20,
+      deletedTimestamp: done.window.completedAt!,
+      hasOtherValidActivitiesInWindow: false,
+    });
+    expect(reverted.window.state).toBe('ACTIVE');
+    expect(reverted.window.completedAt).toBeNull();
+    expect(reverted.progress.points).toBe(0);
   });
 });
 
